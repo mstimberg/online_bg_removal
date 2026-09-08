@@ -24,6 +24,7 @@ except Exception:
 
 import pandas as pd
 import imageio.v3 as imageio
+import torch
 
 from image_processing.regionprops import determine_labels, determine_images, extract_properties
 from image_processing.trajectory_analysis import segments_from_table, calculate_features, mark_avoiding_reactions_from_motion
@@ -47,6 +48,217 @@ def log_rotator(source, dest):
         with gzip.open(dest, 'wb') as f_out:
             shutil.copyfileobj(f_in, f_out)
     os.remove(source)
+
+
+@torch.no_grad
+@torch.compile
+def otsu_intraclass_variance(image, thresholds):
+    flat_image = image.reshape(-1)
+    thresholds = torch.as_tensor(
+        thresholds, device=flat_image.device, dtype=flat_image.dtype
+    ).reshape(-1)
+
+    if thresholds.numel() == 0:
+        return thresholds
+
+    above = flat_image.unsqueeze(0) >= thresholds[:, None]
+    above_count = above.sum(dim=1)
+    below_count = flat_image.numel() - above_count
+
+    flat_image_2d = flat_image.unsqueeze(0)
+    flat_image_sq_2d = flat_image_2d.square()
+    above_sum = (above * flat_image_2d).sum(dim=1)
+    above_sum_sq = (above * flat_image_sq_2d).sum(dim=1)
+
+    total_sum = flat_image.sum()
+    total_sum_sq = flat_image.square().sum()
+    below_sum = total_sum - above_sum
+    below_sum_sq = total_sum_sq - above_sum_sq
+
+    above_mean = torch.where(above_count > 0, above_sum / above_count.clamp_min(1), 0.)
+
+    below_mean = torch.where(below_count > 0, below_sum / below_count.clamp_min(1), 0.)
+
+    above_var = above_sum_sq / above_count.clamp_min(1) - above_mean.square()
+    below_var = below_sum_sq / below_count.clamp_min(1) - below_mean.square()
+
+    total_count = thresholds.new_tensor(float(flat_image.numel()))
+    above_weight = above_count.to(dtype=thresholds.dtype) / total_count
+    below_weight = below_count.to(dtype=thresholds.dtype) / total_count
+
+    intra_var = above_weight * above_var + below_weight * below_var
+    return intra_var.squeeze(0) if intra_var.numel() == 1 else intra_var
+
+
+@torch.no_grad
+@torch.compile
+def extract_patches_centroid_theta(image, boxes_float):
+    """
+    image:       (B, H, W) float tensor on GPU, values in [0, 1]
+    boxes_float: list/tuple of length B with tensors/arrays of shape (Ni, 4)
+
+    Returns a list (length B) with one dict per frame:
+    mask               : (N, Hmax, Wmax) True where patch pixels are valid
+    boxes_int          : (N, 4) rounded+clamped integer boxes (xyxy, x2/y2 exclusive)
+    masked_image       : (H, W) uint8 image with only box pixels preserved
+    centroid_global    : (N, 2) centroid in image coords (x, y)
+    orientation        : (N,) orientation angle in radians
+    major_axis_length  : (N,) major axis length of the thresholded intensity distribution
+    minor_axis_length  : (N,) minor axis length of the thresholded intensity distribution
+    """
+    device = image.device
+    work_dtype = torch.float32 if image.dtype in (torch.float16, torch.bfloat16) else image.dtype
+    images = image.to(work_dtype)
+    B, H, W = images.shape
+    
+    outputs = []
+    for img, boxes in zip(images, boxes_float):
+        if boxes.numel() == 0:
+            outputs.append({
+                "mask": torch.zeros((0, 0, 0), dtype=torch.bool, device=device),
+                "boxes_int": torch.zeros((0, 4), dtype=torch.long, device=device),
+                "masked_image": torch.ones((H, W), dtype=torch.uint8, device=device) * 255,
+                "centroid_global": torch.zeros((0, 2), dtype=work_dtype, device=device),
+                "orientation": torch.zeros((0,), dtype=work_dtype, device=device),
+                "major_axis_length": torch.zeros((0,), dtype=work_dtype, device=device),
+                "minor_axis_length": torch.zeros((0,), dtype=work_dtype, device=device),
+            })
+            continue
+
+        N = boxes.shape[0]
+
+        # 1) Round float boxes to integer pixel boxes
+        b = torch.round(boxes).to(torch.long)
+        x1, y1, x2, y2 = b[:, 0], b[:, 1], b[:, 2], b[:, 3]
+
+        # 2) Clamp to image bounds, enforce at least 1x1 box
+        x1 = x1.clamp(0, W - 1)
+        y1 = y1.clamp(0, H - 1)
+        x2 = x2.clamp(1, W)
+        y2 = y2.clamp(1, H)
+
+        x2 = torch.maximum(x2, x1 + 1)
+        y2 = torch.maximum(y2, y1 + 1)
+
+        boxes_int = torch.stack([x1, y1, x2, y2], dim=1)
+
+        widths = x2 - x1
+        heights = y2 - y1
+        Hmax = heights.max().to(int)
+        Wmax = widths.max().to(int)
+
+        # 3) Build padded batched patches tensor
+        y_grid = torch.arange(Hmax, device=device, dtype=torch.long).view(1, Hmax, 1)   # local y
+        x_grid = torch.arange(Wmax, device=device, dtype=torch.long).view(1, 1, Wmax)   # local x
+
+        Y = y1.view(N, 1, 1) + y_grid   # absolute y indices
+        X = x1.view(N, 1, 1) + x_grid   # absolute x indices
+
+        mask = (y_grid < heights.view(N, 1, 1)) & (x_grid < widths.view(N, 1, 1))
+
+        # Safe gather indices (masked-out values will be zeroed anyway)
+        Yc = Y.clamp(0, H - 1)
+        Xc = X.clamp(0, W - 1)
+
+        patches = img[Yc, Xc] * mask.to(work_dtype)
+
+        masked_image = torch.ones_like(img, dtype=work_dtype)
+        idx = mask.nonzero(as_tuple=True)   # (n_idx, h_idx, w_idx)
+        y_idx = Yc[idx[0], idx[1], 0]       # because Yc is (N,H,1)
+        x_idx = Xc[idx[0], 0, idx[2]]       # because Xc is (N,1,W)
+        vals = patches[idx]
+        masked_image[y_idx, x_idx] = vals
+
+        # 4) Batched local moments (using local patch coordinates)
+        y_local = y_grid.to(work_dtype)
+        x_local = x_grid.to(work_dtype)
+
+        # Determine a threshold via Otsu's method.
+
+        # Use only valid box pixels to avoid bias from zero padding.
+        valid_pixels = patches[mask]
+        threshold = compute_otsu_threshold(valid_pixels)
+        patches[patches>threshold] = 0.0
+
+        M00 = patches.sum(dim=(1, 2))
+        M10 = (patches * y_local).sum(dim=(1, 2))
+        M01 = (patches * x_local).sum(dim=(1, 2))
+        M11 = (patches * y_local * x_local).sum(dim=(1, 2))
+        M20 = (patches * y_local * y_local).sum(dim=(1, 2))
+        M02 = (patches * x_local * x_local).sum(dim=(1, 2))
+
+        valid_mass = M00 > 0
+        safe_M00 = torch.where(valid_mass, M00, torch.ones_like(M00))
+        invM00 = 1.0 / safe_M00
+        cy = M10 * invM00
+        cx = M01 * invM00
+
+        # If thresholding removes all intensity from a patch, fall back to its box center.
+        fallback_cy = (heights.to(work_dtype) - 1) * 0.5
+        fallback_cx = (widths.to(work_dtype) - 1) * 0.5
+        cy = torch.where(valid_mass, cy, fallback_cy)
+        cx = torch.where(valid_mass, cx, fallback_cx)
+
+        mu20 = M20 * invM00 - cy * cy
+        mu02 = M02 * invM00 - cx * cx
+        mu11 = M11 * invM00 - cy * cx
+        mu20 = torch.where(valid_mass, mu20, torch.zeros_like(mu20))
+        mu02 = torch.where(valid_mass, mu02, torch.zeros_like(mu02))
+        mu11 = torch.where(valid_mass, mu11, torch.zeros_like(mu11))
+
+        covariance = torch.stack(
+            [
+                torch.stack([mu20, mu11], dim=1),
+                torch.stack([mu11, mu02], dim=1),
+            ],
+            dim=1,
+        )
+        eigvals, _ = torch.linalg.eigh(covariance)        
+        minor_axis_length = 4.0 * torch.sqrt(eigvals[:, 0].clamp_min(0))
+        major_axis_length = 4.0 * torch.sqrt(eigvals[:, 1].clamp_min(0))
+        
+        mu2_diff = mu20 - mu02
+        # Negated for angle in image coordinates (y → downwards)
+        theta = -torch.where(
+            mu2_diff == 0,
+            torch.where(mu11 < 0, -np.pi / 4, np.pi / 4),
+            0.5 * torch.arctan2(2 * mu11, mu2_diff),
+        )
+        theta = torch.where(valid_mass, theta, torch.full_like(theta, float("nan")))
+        centroid_x = x1.to(work_dtype) + cx
+        centroid_y = y1.to(work_dtype) + cy
+        bbox_center_x = (x1.to(work_dtype) + x2.to(work_dtype)) * 0.5
+        bbox_center_y = (y1.to(work_dtype) + y2.to(work_dtype)) * 0.5
+        centroid_x = torch.where(valid_mass, centroid_x, bbox_center_x)
+        centroid_y = torch.where(valid_mass, centroid_y, bbox_center_y)
+        centroid_global_xy = torch.stack([centroid_x, centroid_y], dim=1)
+
+        outputs.append({
+            "mask": mask,
+            "boxes_int": boxes_int,
+            "masked_image": masked_image.mul(255).to(torch.uint8),
+            "centroid": centroid_global_xy,
+            "orientation": theta,
+            "major_axis_length": major_axis_length,
+            "minor_axis_length": minor_axis_length,
+        })
+
+    return outputs
+
+def compute_otsu_threshold(valid_pixels):
+    threshold_range = (
+        torch.arange(
+            (torch.min(valid_pixels * 255) + 1).to(int),
+            torch.max(valid_pixels * 255).to(int),
+        )
+        / 255.0
+    )
+    if threshold_range.numel() == 0:
+        threshold = valid_pixels.max()
+    else:
+        threshold_scores = otsu_intraclass_variance(valid_pixels, threshold_range)
+        threshold = threshold_range[torch.argmin(threshold_scores)]
+    return threshold
 
 
 class Tracker(Process):
