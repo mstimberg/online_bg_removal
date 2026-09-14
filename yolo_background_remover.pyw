@@ -3402,7 +3402,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         if not initialize:
             view_box = self.masked_preview.getImageItem().getViewBox()
             state = view_box.getState()
-        self.masked_preview.setImage(image)
+        self.masked_preview.setImage(image, autoRange=initialize)
         if not initialize:
             view_box.setState(state)
 
@@ -3480,7 +3480,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             self.masked_preview.getView().addItem(square)
 
             label = pg.TextItem(
-                f"{confidence:.02f}", color=(200, 0, 0, 200), anchor=(0, 1)
+                f"{confidence:.02f}", color=(220, 220, 220, 200), anchor=(0, 1)
             )
             label.setPos(x2, y1)
             self.masked_preview.getView().addItem(label)
