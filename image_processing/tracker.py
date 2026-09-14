@@ -1,18 +1,19 @@
 import collections
-from datetime import datetime
-import time
+import concurrent
 import glob
 import gzip
 import logging
-from logging.handlers import RotatingFileHandler
-from multiprocessing import Process
-from concurrent.futures import ThreadPoolExecutor
-import concurrent
 import os
 import shutil
+import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from multiprocessing import Process
 
 import numpy as np
+
 try:
     import cupy as cp
     cp.cuda.runtime.getDevice()
@@ -22,12 +23,20 @@ except Exception:
     cp = None
     xp = np
 
-import pandas as pd
 import imageio.v3 as imageio
+import pandas as pd
 import torch
 
-from image_processing.regionprops import determine_labels, determine_images, extract_properties
-from image_processing.trajectory_analysis import segments_from_table, calculate_features, mark_avoiding_reactions_from_motion
+from image_processing.regionprops import (
+    determine_images,
+    determine_labels,
+    extract_properties,
+)
+from image_processing.trajectory_analysis import (
+    calculate_features,
+    mark_avoiding_reactions_from_motion,
+    segments_from_table,
+)
 
 TRACK_IN_PARALLEL = 8
 TRIES = 10  # Number of times to try tracking a frame before giving up
@@ -51,7 +60,6 @@ def log_rotator(source, dest):
 
 
 @torch.no_grad
-@torch.compile
 def otsu_intraclass_variance(image, thresholds):
     flat_image = image.reshape(-1)
     thresholds = torch.as_tensor(
@@ -91,7 +99,6 @@ def otsu_intraclass_variance(image, thresholds):
 
 
 @torch.no_grad
-@torch.compile
 def extract_patches_centroid_theta(image, boxes_float):
     """
     image:       (B, H, W) float tensor on GPU, values in [0, 1]

@@ -2657,7 +2657,7 @@ class FindCellsWorker(QtCore.QThread):
     finished = QtCore.Signal()
     
     def __init__(self, queue: queue.LifoQueue):
-        self.queue = queue        
+        self.queue = queue
         super().__init__()
 
     def run(self):
