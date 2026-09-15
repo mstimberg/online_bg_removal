@@ -125,7 +125,7 @@ def extract_patches_centroid_theta(image, boxes_float):
                 "mask": torch.zeros((0, 0, 0), dtype=torch.bool, device=device),
                 "boxes_int": torch.zeros((0, 4), dtype=torch.long, device=device),
                 "masked_image": torch.ones((H, W), dtype=torch.uint8, device=device) * 255,
-                "centroid_global": torch.zeros((0, 2), dtype=work_dtype, device=device),
+                "centroid": torch.zeros((0, 2), dtype=work_dtype, device=device),
                 "orientation": torch.zeros((0,), dtype=work_dtype, device=device),
                 "major_axis_length": torch.zeros((0,), dtype=work_dtype, device=device),
                 "minor_axis_length": torch.zeros((0,), dtype=work_dtype, device=device),
