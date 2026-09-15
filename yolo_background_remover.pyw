@@ -3234,24 +3234,38 @@ class FileCompressorGui(QtWidgets.QMainWindow):
 
         self.source_file_size = total_size / n_frames
         filesize = human_filesize(self.source_file_size)
-        self.files_label.setText(
-            f"<b>{len(self.filenames)}</b> images in folder (<b>{filesize}</b>/file)"
-        )
+        n_files = len(self.filenames)
+        if n_files >= 10000:
+            self.files_label.setText(
+                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+            )
+        else:
+            self.files_label.setText(
+                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+            )
 
         self.target_prefix.setText(filename_prefix(self.filenames))
 
         # Update number of files every second with QTimer
-        self.file_number_timer = QtCore.QTimer(self)
-        self.file_number_timer.timeout.connect(self.update_file_number)
-        self.file_number_timer.start(1000)
+        if n_files < 10000:
+            self.file_number_timer = QtCore.QTimer(self)
+            self.file_number_timer.timeout.connect(self.update_file_number)
+            self.file_number_timer.start(1000)
 
     def update_file_number(self):
         dirname = self.source_folder.text()
         self.filenames = get_image_fnames(dirname)
         filesize = human_filesize(self.source_file_size)
-        self.files_label.setText(
-            f"<b>{len(self.filenames)}</b> images in folder (<b>{filesize}</b>/file)"
-        )
+        n_files = len(self.filenames)
+        if n_files >= 10000:
+            self.files_label.setText(
+                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+            )
+            self.file_number_timer.stop()
+        else:
+            self.files_label.setText(
+                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+            )
 
     def process_folder(self, delete_files=False, index_step=0):
         target_folder = self.target_folder.text()
