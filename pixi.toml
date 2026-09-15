@@ -71,6 +71,3 @@ yolo = ["gpu", "yolo"]
 
 [tasks]
 gui = "python background_remover.pyw"
-
-[pypi-dependencies]
-pylibtiff = ">=0.7.0, <0.8"

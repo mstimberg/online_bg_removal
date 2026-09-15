@@ -309,15 +309,6 @@ def read_image_imageio(path):
     return imageio.v3.imread(path)
 
 
-def read_image_libtiff(path):
-    from libtiff import TIFF
-
-    tiff = TIFF.open(path)
-    frame = tiff.read_image()
-    tiff.close()
-    return frame
-
-
 def get_image_fnames(dirname):
     return sorted(
         glob.glob(os.path.join(dirname, "*.tiff"))
@@ -327,7 +318,6 @@ def get_image_fnames(dirname):
 
 read_functions = {
     "tifffile": read_image_tifffile,
-    "libtiff": read_image_libtiff,
     "imageio": read_image_imageio,
 }
 
@@ -1175,7 +1165,7 @@ class FileWriterThread(QtCore.QThread):
             full_path
         )  # might be at a deeper level than the target folder, e.g. for background
         os.makedirs(dir_name, exist_ok=True)
-        # libtiff seems to be slower for writing than imageio…
+
         write_image(
             full_path,
             array,
@@ -3380,6 +3370,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             snapSize=snap_size,
             translateSnap=True,
             scaleSnap=True,
+            sideScalers=True,
             maxBounds=QtCore.QRectF(0, 0, images.shape[2], images.shape[1]),
         )
         self.roi_selector.addScaleHandle(pos=(0, 0), center=(1, 1))
