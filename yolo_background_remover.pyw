@@ -3292,7 +3292,8 @@ class FileCompressorGui(QtWidgets.QMainWindow):
                 )
                 return
         # Stop updating the number of files
-        self.file_number_timer.stop()
+        if self.file_number_timer:
+            self.file_number_timer.stop()
 
         y, x = self.preview_frames[0].shape
         # Free the memory used for the initial frames
