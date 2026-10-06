@@ -1422,10 +1422,13 @@ class VideoThread(QtCore.QThread):
         file_list = os.path.abspath(
             os.path.join(self.movie_dir, file_name + "-file_list.txt")
         )
-        logger.debug(f"Joined movie filename: {file_name}, file list: {file_list}")
-        with open(file_list, "w") as f:
+        logger.debug(f"Joining movie filename: {file_name}, file list: {file_list}")
+        # make sure the list is written as UTF-8, not with the Windows locale encoding
+        with open(file_list, "w", encoding="utf-8") as f:
             for movie_fname in movie_list:
-                f.write(f"file '{movie_fname}'\n")
+                # Escape any single quotes
+                escaped = movie_fname.replace("'", "'\\''")
+                f.write(f"file '{escaped}'\n")
         ffmpeg_call = [
             ffmpeg_binary,
             "-hide_banner",
