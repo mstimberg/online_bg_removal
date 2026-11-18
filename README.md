@@ -48,15 +48,13 @@ In the project's directory run
 ```
 $ pixi run gui
 ```
-or (to use GPU acceleration)
-```
-$ pixi run -e gpu gui
-```
+The same environment uses CUDA GPU acceleration on Linux/Windows (CUDA 12) and Metal (MPS) on Apple silicon Macs. To use the YOLO-based tool, use `pixi run -e yolo python yolo_background_remover.pyw`.
+
 The first run will set up a conda environment and install the dependencies, later runs will re-use the existing environment.
 
-To use the z prediction (which uses keras and Tensorflow), use the `tf` (CPU) or `tf-gpu` (GPU) environment, e.g.:
+To use the z prediction (which uses keras and Tensorflow), use the `tf` environment, e.g.:
 ```
-$ pixi run -e tf-gpu gui
+$ pixi run -e tf gui
 ```
 
 #### uv

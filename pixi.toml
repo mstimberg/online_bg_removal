@@ -3,11 +3,13 @@ name = "online-bg-removal"
 version = "0.1.0"
 readme = "README.md"
 channels = ["conda-forge"]
-platforms = ["linux-64",
-             { "name"="linux-64-cuda", "platform"="linux-64", "cuda"="12"},
-             "win-64",
-             { "name"="win-64-cuda", "platform"="win-64", "cuda"="12"},
-             "osx-arm64"]
+platforms = [
+  { "name"="linux-64-cuda", "platform"="linux-64", "cuda"="12"},
+  { "name"="win-64-cuda", "platform"="win-64", "cuda"="12"},
+  "linux-64",
+  "win-64",
+  "osx-arm64",
+]
 
 [dependencies]
 imageio = ">=2.37.0,<3"
@@ -43,17 +45,20 @@ LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:$CONDA_PREFIX/lib"
 [target.linux-64.dependencies]
 qt6-gtk-platformtheme = ">=6.7.2,<7"
 
-# CUDA GPUs (Linux/Windows). On Apple silicon, PyTorch from the default dependencies uses MPS.
-[feature.gpu]
-platforms = ["linux-64-cuda", "win-64-cuda"]
-
-[feature.gpu.dependencies]
+# CUDA builds on the CUDA platforms; the default PyTorch build elsewhere
+# (it uses MPS on Apple silicon)
+[target.linux-64-cuda.dependencies]
 cuda = "12.*"
 pytorch-gpu = "*"
-torchvision = "*"
+qt6-gtk-platformtheme = ">=6.7.2,<7"
+
+[target.win-64-cuda.dependencies]
+cuda = "12.*"
+pytorch-gpu = "*"
 
 [feature.yolo.dependencies]
 ultralytics = "=8.4.95"
+torchvision = "*"  # required by ultralytics
 onnx = ">=1.12.0,<2.0.0"
 onnxslim = ">=0.1.71"
 onnxruntime = "*"
@@ -62,16 +67,9 @@ onnxruntime = "*"
 lap = ">=0.5.12"
 norfair = "*"
 
-[feature.yolo.target.win-64-cuda.pypi-dependencies]
-triton-windows = ">=3.7.1.post27, <4"
-
 [environments]
 tf = ["tf"]
-tf-gpu = ["tf", "gpu"]
-gpu = ["gpu"]
-yolo = ["gpu", "yolo"]
-# Apple silicon: the conda-forge PyTorch build for osx-arm64 includes MPS support
-yolo-mac = ["yolo"]
+yolo = ["yolo"]
 
 [tasks]
 gui = "python background_remover.pyw"
