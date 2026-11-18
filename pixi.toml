@@ -43,6 +43,7 @@ LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:$CONDA_PREFIX/lib"
 [target.linux-64.dependencies]
 qt6-gtk-platformtheme = ">=6.7.2,<7"
 
+# CUDA GPUs (Linux/Windows). On Apple silicon, PyTorch from the default dependencies uses MPS.
 [feature.gpu]
 platforms = ["linux-64-cuda", "win-64-cuda"]
 
@@ -69,6 +70,8 @@ tf = ["tf"]
 tf-gpu = ["tf", "gpu"]
 gpu = ["gpu"]
 yolo = ["gpu", "yolo"]
+# Apple silicon: the conda-forge PyTorch build for osx-arm64 includes MPS support
+yolo-mac = ["yolo"]
 
 [tasks]
 gui = "python background_remover.pyw"

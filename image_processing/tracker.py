@@ -18,6 +18,7 @@ import imageio.v3 as imageio
 import pandas as pd
 import torch
 
+from image_processing.device import get_torch_device
 from image_processing.regionprops import (
     determine_images,
     determine_labels,
@@ -298,7 +299,7 @@ class Tracker(Process):
         self.track_tasks = track_tasks
         self.columns = None
         self.cuda_stream = None
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = get_torch_device()
         self.start_time = None
         self.failure_counter = collections.defaultdict(int)
         self.logger = None

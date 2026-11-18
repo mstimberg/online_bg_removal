@@ -113,7 +113,7 @@ def extract_properties(
         )
 
     device = images[0].device if images else torch.device("cpu")
-    float_dtype = torch.float64
+    float_dtype = torch.float32
     int_dtype = torch.int64
     if not images:
         results = {
@@ -155,13 +155,10 @@ def extract_properties(
             mu20 = centered[:, 0].square().sum() / mass
             mu02 = centered[:, 1].square().sum() / mass
             mu11 = (centered[:, 0] * centered[:, 1]).sum() / mass
-            inertia = torch.stack(
-                (
-                    torch.stack((mu02, -mu11)),
-                    torch.stack((-mu11, mu20)),
-                )
-            )
-            eigenvalues = torch.linalg.eigvalsh(inertia)
+            # Closed-form eigenvalues of the symmetric 2x2 inertia tensor
+            half_trace = (mu20 + mu02) / 2
+            radius = torch.sqrt(((mu20 - mu02) / 2).square() + mu11.square())
+            eigenvalues = torch.stack((half_trace - radius, half_trace + radius))
             minor_axis_length.append(4 * eigenvalues[0].clamp_min(0).sqrt())
             major_axis_length.append(4 * eigenvalues[1].clamp_min(0).sqrt())
             if "orientation" in regionprops:

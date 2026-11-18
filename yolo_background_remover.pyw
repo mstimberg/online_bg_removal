@@ -41,6 +41,7 @@ from ultralytics.models.yolo.detect.predict import DetectionPredictor
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
+from image_processing.device import empty_cache, get_torch_device
 from image_processing.tracker import extract_patches_centroid_theta
 from image_processing.trajectory_analysis import (
     calculate_features,
@@ -68,9 +69,8 @@ MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in paralle
 
 FRAMES_PER_ZIP = 1_000_000  # a single zip file...
 
-# None: Use CUDA, if available, otherwise CPU.
-# Set to "mps" for MPS on MacOS
-DEVICE = None
+# CUDA if available, then MPS on Apple silicon, otherwise CPU
+DEVICE = get_torch_device()
 
 # Class to store settings, docs, type, and min/max (or options) for each parameter
 @dataclass
@@ -901,7 +901,7 @@ class YoloBackgroundRemover(QtCore.QThread):
                 result_set["id"] = r.boxes.id.int().cpu().numpy()
             augmented_results.append(result_set)
 
-        torch.cuda.empty_cache()
+        empty_cache(DEVICE)
         return augmented_results
 
     def handle_frame(self, masked_image, frame, epoch, relative_idx, idx):        

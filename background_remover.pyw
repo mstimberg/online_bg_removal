@@ -44,6 +44,7 @@ from image_processing.regionprops import (
     determine_labels,
     extract_properties,
 )
+from image_processing.device import get_torch_device
 from image_processing.tracker import Tracker
 
 DEFAULT_MIN_AREA = 400
@@ -65,7 +66,7 @@ MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in paralle
 
 FRAMES_PER_ZIP = 1_000_000  # a single zip file...
 
-TORCH_DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+TORCH_DEVICE = get_torch_device()
 
 # Class to store settings, docs, type, and min/max (or options) for each parameter
 @dataclass
