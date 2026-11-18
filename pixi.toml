@@ -25,6 +25,8 @@ rich = "<15"
 numpy = "<2"
 imagecodecs = ">=2024.12.30,<2027"
 tqdm = ">=4.68.4,<5"
+pytorch = "*"
+kornia = ">=0.8.2,<0.8.3"
 
 [feature.tf.pypi-dependencies]
 tensorflow = ">=2.11"
@@ -45,7 +47,6 @@ qt6-gtk-platformtheme = ">=6.7.2,<7"
 platforms = ["linux-64-cuda", "win-64-cuda"]
 
 [feature.gpu.dependencies]
-cupy = ">=13.3.0"
 cuda = "12.*"
 pytorch-gpu = "*"
 torchvision = "*"

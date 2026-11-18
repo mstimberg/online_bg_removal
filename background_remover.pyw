@@ -32,6 +32,7 @@ import PySide6.QtGui as QtGui
 import PySide6.QtWidgets as QtWidgets
 import skimage
 import tifffile
+import torch
 import yaml
 from pyqtgraph import RectROI
 from PySide6.QtCore import Qt
@@ -64,18 +65,7 @@ MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in paralle
 
 FRAMES_PER_ZIP = 1_000_000  # a single zip file...
 
-try:
-    import cupy as cp
-    cp.cuda.runtime.getDevice()
-except Exception:
-    print("Background remover: Cupy/GPU not available, falling back to CPU")
-    cp = None
-
-# Use xp as a shorthand for the numpy-like library we are using
-if cp:
-    xp = cp
-else:
-    xp = np
+TORCH_DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Class to store settings, docs, type, and min/max (or options) for each parameter
 @dataclass
@@ -829,6 +819,7 @@ class BackgroundRemover(QtCore.QThread):
             relative_idx = task["relative_idx"]
 
             # The ROI has been "frozen", we only care about this part of the frame from now on
+            frame = torch.as_tensor(frame, dtype=torch.uint8, device=TORCH_DEVICE)
             frame = frame[self.roi_slice]
             if self.dark_field:
                 frame = 255 - frame
@@ -851,10 +842,9 @@ class BackgroundRemover(QtCore.QThread):
                         bg_fname = f"backgrounds/background_uint8_{idx-self.bg_calc.background_frames+1:07}-{idx:07}.png"
                     else:
                         bg_fname = f"backgrounds/background_uint8_{epoch:04}_{relative_idx-self.bg_calc.background_frames+1:07}-{relative_idx:07}.png"
-                    if cp:
-                        bg_frame = self.bg_calc.background.get().astype(np.uint8)
-                    else:
-                        bg_frame = self.bg_calc.background.astype(np.uint8)
+                    bg_frame = (
+                        self.bg_calc.background.to(torch.uint8).cpu().numpy()
+                    )
                     self.file_tasks.put(
                         {
                             "type": "frame",
@@ -908,10 +898,7 @@ class BackgroundRemover(QtCore.QThread):
                     "discard": False,
                 }
             )
-        if cp:
-            removed = removed.get()
-        else:
-            removed = removed.copy()
+        removed = removed.detach().cpu().numpy().copy()
         for counter, processed_frame in enumerate(removed):
             frame_idx = self._last_idx - n_frames + counter + 1
             relative_idx = relative_idx_start - n_frames + counter + 1
@@ -938,7 +925,9 @@ class BackgroundRemover(QtCore.QThread):
                 }
             )
         if last_frame is not None:
-            self.preview_image.emit(filename, last_frame, processed_frame)
+            self.preview_image.emit(
+                filename, last_frame.detach().cpu().numpy(), processed_frame
+            )
 
     def finish_frames(self, epoch, relative_idx_start, final, discard):
         if not discard:
@@ -1106,16 +1095,15 @@ class DivisorSpinBox(QtWidgets.QSpinBox):
 
 class InitialBackgroundCalculator:
     """
-    Class to calculate the initial background from a set of frames. This class does not use the GPU,
-    and stores all the frames in memory – this way, we can still change the ROI and the number of
-    frames used for calculating the background.
+    Calculate the initial background from CPU-resident PyTorch frames so the GUI
+    can still change the ROI and frame count without retaining data on the GPU.
     """
 
-    def __init__(self, width, height, dtype=np.uint8):
+    def __init__(self, width, height, dtype=torch.uint8):
         self.width = width
         self.height = height
         self.dtype = dtype
-        self.frames = np.empty((0, height, width), dtype=dtype)
+        self.frames = torch.empty((0, height, width), dtype=dtype)
         self._n_frames = 0
         # We cache the background to not recalculate e.g. for switch to dark field
         self._prev_background = None
@@ -1124,11 +1112,11 @@ class InitialBackgroundCalculator:
     def resize(self, n_frames):
         if n_frames < self.frames.shape[0]:
             return  # nothing to do
-        self.frames.resize((n_frames, self.height, self.width), refcheck=False)
+        self.frames.resize_((n_frames, self.height, self.width))
         self._n_frames = min(n_frames, self._n_frames)
 
     def add_frame(self, frame):
-        self.frames[self._n_frames] = frame
+        self.frames[self._n_frames] = torch.as_tensor(frame, dtype=self.dtype)
         self._n_frames += 1
 
     def calc_background(self, n_frames):
@@ -1137,21 +1125,18 @@ class InitialBackgroundCalculator:
         if self._prev_background is not None and self._prev_bg_frames == n_frames:
             return self._prev_background
 
-        # Calculate on GPU
         frames = self.frames[:n_frames]
-        bg = np.mean(frames, axis=0).astype(self.dtype)
+        bg = frames.to(torch.float64).mean(dim=0).to(self.dtype)
         self._prev_background = bg
         self._prev_bg_frames = n_frames
         return bg
 
     def remove_background(self, frame, background, threshold):
-        background_inv = np.clip(
-            np.invert(background).astype("int16") + threshold, 0, 255
-        ).astype("uint8")
-        removed = np.invert(
-            np.clip(np.invert(frame), background_inv, None) - background_inv
-        )
-        return removed
+        background_inv = (
+            torch.bitwise_not(background).to(torch.int16) + threshold
+        ).clamp(0, 255).to(torch.uint8)
+        clipped = torch.maximum(torch.bitwise_not(frame), background_inv)
+        return torch.bitwise_not(clipped - background_inv)
 
 
 class BackgroundCalculator:
@@ -1162,31 +1147,41 @@ class BackgroundCalculator:
         height,
         chunk_size,
         initial_background,
-        dtype=np.uint8,
+        dtype=torch.uint8,
     ):
         self.background_frames = background_frames
         self.dtype = dtype
-        self.buffer = xp.zeros((chunk_size, height, width), dtype=dtype)
-        self.diff_images = xp.zeros((chunk_size, height, width), dtype=xp.uint8)
-        self.background_sum = xp.zeros((height, width), dtype=xp.int32)
-        self.background = xp.array(initial_background, dtype=dtype)
+        self.buffer = torch.zeros(
+            (chunk_size, height, width), dtype=dtype, device=TORCH_DEVICE
+        )
+        self.diff_images = torch.zeros(
+            (chunk_size, height, width), dtype=torch.uint8, device=TORCH_DEVICE
+        )
+        self.background_sum = torch.zeros(
+            (height, width), dtype=torch.int32, device=TORCH_DEVICE
+        )
+        self.background = torch.as_tensor(
+            initial_background, dtype=dtype, device=TORCH_DEVICE
+        )
 
         self.frame_index = 0
         self.calculated = False
         self.chunk_size = chunk_size
 
     def add_frame(self, frame):
-        frame_on_gpu = xp.asarray(frame, dtype=self.dtype)
-        self.background_sum += frame_on_gpu
+        frame_tensor = torch.as_tensor(
+            frame, dtype=self.dtype, device=TORCH_DEVICE
+        )
+        self.background_sum += frame_tensor
 
-        self.buffer[self.frame_index] = frame_on_gpu
+        self.buffer[self.frame_index] = frame_tensor
         self.frame_index += 1
 
     def calc_background(self):
-        self.background[:] = xp.asarray(
-            self.background_sum / self.background_frames, dtype=self.dtype
+        self.background.copy_(
+            (self.background_sum / self.background_frames).to(self.dtype)
         )
-        self.background_sum[:] = 0
+        self.background_sum.zero_()
 
     def remove_backgrounds(self, threshold, n_frames=None):
         """
@@ -1194,18 +1189,14 @@ class BackgroundCalculator:
         """
         if n_frames is None:
             n_frames = self.chunk_size
-        frames = self.buffer[:n_frames]        
-        background_inv = xp.clip(
-            xp.invert(self.background).astype("int16") + threshold, 0, 255
-        ).astype("uint8")
-        # Use in-place operations to save memory
-        xp.clip(
-            xp.invert(frames), background_inv, None, out=self.diff_images[:n_frames]
-        )
-        self.diff_images[:n_frames] -= background_inv
-        np.invert(self.diff_images[:n_frames], out=self.diff_images[:n_frames])
+        frames = self.buffer[:n_frames]
+        background_inv = (
+            torch.bitwise_not(self.background).to(torch.int16) + threshold
+        ).clamp(0, 255).to(torch.uint8)
+        clipped = torch.maximum(torch.bitwise_not(frames), background_inv)
+        self.diff_images[:n_frames] = torch.bitwise_not(clipped - background_inv)
         self.frame_index = 0
-        return xp.asarray(self.diff_images[:n_frames], dtype=self.dtype)
+        return self.diff_images[:n_frames].clone()
 
 
 DEFAULT_BUFFERSIZE = 50
@@ -1831,10 +1822,8 @@ class ProgressDialog(QtWidgets.QDialog):
             2, 2, layout="constrained", figsize=(1920 // 72, 1080 // 72)
         )
         # Original image
-        if cp:
-            source_image = self.bg_calc.circular_buffer[0].get()
-        else:
-            source_image = self.bg_calc.circular_buffer[0]
+        source_tensor = self.bg_calc.circular_buffer[0]
+        source_image = source_tensor.detach().cpu().numpy()
         axs[0, 0].imshow(source_image, cmap="gray")
         axs[0, 0].add_patch(
             Rectangle(
@@ -1854,15 +1843,13 @@ class ProgressDialog(QtWidgets.QDialog):
 
         bg_calc = self.bg_params["bg_calc"]
         # Background
-        if cp:
-            axs[1, 0].imshow(bg_calc.background.get(), cmap="gray")
-        else:
-            axs[1, 0].imshow(bg_calc.background, cmap="gray")
+        background_image = bg_calc.background.detach().cpu().numpy()
+        axs[1, 0].imshow(background_image, cmap="gray")
         axs[1, 0].set_title(f"Background (average of {bg_calc.buffersize})")
 
         removed = bg_calc.remove_background(
-            source_image, bg_calc.background, self.threshold
-        )
+            source_tensor, bg_calc.background, self.threshold
+        ).detach().cpu().numpy()
         axs[1, 1].imshow(removed, cmap="gray")
         axs[1, 1].set_title(f"Final image (thresholded at {self.threshold})")
 
@@ -1976,7 +1963,6 @@ class ProgressDialog(QtWidgets.QDialog):
         roi_slice = self.bg_params["roi_slice"]
         settings = {
             "start": datetime.now(),
-            "using_cupy": cp is not None,
             "original_size": list(self.bg_params["original_size"]),
             "dark_field": self.bg_params["dark_field"],
             "roi_xy": [roi_slice[1].start, roi_slice[0].start],
@@ -3040,7 +3026,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             self.track_cells.isChecked()
             and self.subtracted_preview.getImageItem().image is not None
         ):
-            image = xp.array(self.subtracted_preview.getImageItem().image)
+            image = torch.as_tensor(
+                np.array(self.subtracted_preview.getImageItem().image),
+                device=TORCH_DEVICE,
+            )
             min_area_pixels = self.min_track_area.value() / (self.pixel_size.value() ** 2)
             max_area_pixels = self.max_track_area.value() / (self.pixel_size.value() ** 2)
             # Visualize area by plotting ellipses with a 3/1 ratio
@@ -3085,7 +3074,11 @@ class FileCompressorGui(QtWidgets.QMainWindow):
                 0, images, objects, indices_all, regionprops=props
             )
 
-            if not len(properties):
+            display_properties = {
+                name: value.detach().cpu().numpy()
+                for name, value in properties.items()
+            }
+            if display_properties["frame"].size == 0:
                 self.track_cells.setText("Track cells (no cells found)")
                 return
 
@@ -3093,7 +3086,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             labeled = sorted(
                 [
                     (c, r)
-                    for r, c in zip(properties["centroid-0"], properties["centroid-1"])
+                    for r, c in zip(
+                        display_properties["centroid-0"],
+                        display_properties["centroid-1"],
+                    )
                 ]
             )
             for idx, (x, y) in enumerate(labeled):
@@ -3109,11 +3105,11 @@ class FileCompressorGui(QtWidgets.QMainWindow):
                 pen_color = QtGui.QColor("#C80000")
                 pen_color.setAlpha(200)
                 for x, y, l, w, a in zip(
-                    properties["centroid-0"],
-                    properties["centroid-1"],
-                    properties["minor_axis_length"],
-                    properties["major_axis_length"],
-                    properties["orientation"],
+                    display_properties["centroid-0"],
+                    display_properties["centroid-1"],
+                    display_properties["minor_axis_length"],
+                    display_properties["major_axis_length"],
+                    display_properties["orientation"],
                 ):
                     ellipse = QtWidgets.QGraphicsEllipseItem(x - l / 2, y - w / 2, l, w)
                     ellipse.setTransformOriginPoint(x, y)
@@ -3368,7 +3364,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             self.image_preview.clear()
             return
 
-        images = self.bg_calc.frames.transpose(0, 2, 1)
+        images = self.bg_calc.frames.permute(0, 2, 1).numpy()
         if self.dark_field:
             images = 255 - images
         self.image_preview.setImage(images)
@@ -3417,7 +3413,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         self.finish_task()
         if self.dark_field:
             background = 255 - self.initial_background
-        self.background_preview.setImage(background.T)
+        self.background_preview.setImage(background.T.numpy())
 
     def update_subtracted(self, initialize=False):
         if self.bg_calc is None:
@@ -3435,7 +3431,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             background = 255 - background
 
         threshold = self.threshold.value()
-        subtracted = self.bg_calc.remove_background(image, background, threshold).T
+        subtracted = (
+            self.bg_calc.remove_background(image, background, threshold)
+            .T.numpy()
+        )
         # Store zoom/pan
         if not initialize:
             view_box = self.subtracted_preview.getImageItem().getViewBox()

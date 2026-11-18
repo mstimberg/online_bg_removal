@@ -3240,11 +3240,11 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         n_files = len(self.filenames)
         if n_files >= 10000:
             self.files_label.setText(
-                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+                f"<b>>={n_files}</b> images in folder (<b>{filesize}</b>/file)"
             )
         else:
             self.files_label.setText(
-                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+                f"<b>>={n_files}</b> images in folder (<b>{filesize}</b>/file)"
             )
 
         self.target_prefix.setText(filename_prefix(self.filenames))
@@ -3262,12 +3262,12 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         n_files = len(self.filenames)
         if n_files >= 10000:
             self.files_label.setText(
-                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+                f"<b>>={n_files}</b> images in folder (<b>{filesize}</b>/file)"
             )
             self.file_number_timer.stop()
         else:
             self.files_label.setText(
-                f"<b>≥{n_files}</b> images in folder (<b>{filesize}</b>/file)"
+                f"<b>>={n_files}</b> images in folder (<b>{filesize}</b>/file)"
             )
 
     def process_folder(self, delete_files=False, index_step=0):

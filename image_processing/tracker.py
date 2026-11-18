@@ -14,15 +14,6 @@ from multiprocessing import Process
 
 import numpy as np
 
-try:
-    import cupy as cp
-    cp.cuda.runtime.getDevice()
-    xp = cp
-except Exception:
-    print("Tracker: Cupy/GPU not available, falling back to CPU")
-    cp = None
-    xp = np
-
 import imageio.v3 as imageio
 import pandas as pd
 import torch
@@ -220,9 +211,11 @@ def extract_patches_centroid_theta(image, boxes_float):
             ],
             dim=1,
         )
-        eigvals, _ = torch.linalg.eigh(covariance)        
-        minor_axis_length = 4.0 * torch.sqrt(eigvals[:, 0].clamp_min(0))
-        major_axis_length = 4.0 * torch.sqrt(eigvals[:, 1].clamp_min(0))
+        # Closed-form eigenvalues of the symmetric 2x2 covariance matrix
+        half_trace = (mu20 + mu02) * 0.5
+        radius = torch.sqrt(((mu20 - mu02) * 0.5) ** 2 + mu11**2)
+        minor_axis_length = 4.0 * torch.sqrt((half_trace - radius).clamp_min(0))
+        major_axis_length = 4.0 * torch.sqrt((half_trace + radius).clamp_min(0))
         
         mu2_diff = mu20 - mu02
         # Negated for angle in image coordinates (y → downwards)
@@ -305,6 +298,7 @@ class Tracker(Process):
         self.track_tasks = track_tasks
         self.columns = None
         self.cuda_stream = None
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.start_time = None
         self.failure_counter = collections.defaultdict(int)
         self.logger = None
@@ -341,10 +335,8 @@ class Tracker(Process):
         max_idx = -1
         self.start_time = time.time()
         processed = 0
-        if cp:
-            self.cuda_stream = cp.cuda.Stream(non_blocking=True)
-        else:
-            self.cuda_stream = None
+        if self.device.type == "cuda":
+            self.cuda_stream = torch.cuda.Stream(device=self.device)
         while not stopped or max_idx < stop_after:
             task = self.track_tasks.get()  # blocks until task is available
 
@@ -396,19 +388,29 @@ class Tracker(Process):
         )
 
     def track_frame_objects(self, task, track_folder, write_pool):
-        if self.cuda_stream:        
-            with self.cuda_stream:  # do not block other CUDA operations
+        if self.cuda_stream is not None:
+            with torch.cuda.stream(self.cuda_stream):  # do not block other CUDA operations
                 idx, fname = task['idx'], task['fname']
                 self.logger.debug(f"Reading frame from '{fname}'", extra={'index': idx})
-                without_bg = cp.array(imageio.imread(fname))
+                without_bg = torch.as_tensor(
+                    np.array(imageio.imread(fname)), device=self.device
+                )
                 properties = self.track_objects(idx, without_bg)
         else:
             idx, fname = task['idx'], task['fname']
             self.logger.debug(f"Reading frame from '{fname}'", extra={'index': idx})
-            without_bg = np.array(imageio.imread(fname))
+            without_bg = torch.as_tensor(
+                np.array(imageio.imread(fname)), device=self.device
+            )
             properties = self.track_objects(idx, without_bg)
         self.logger.debug("Writing properties to file", extra={'index': idx})
-        df = pd.DataFrame(properties).rename(
+        dataframe_properties = {
+            key: value.detach().cpu().numpy()
+            if isinstance(value, torch.Tensor)
+            else value
+            for key, value in properties.items()
+        }
+        df = pd.DataFrame(dataframe_properties).rename(
             columns={
                 "centroid-0": "y",
                 "centroid-1": "x",
@@ -440,23 +442,35 @@ class Tracker(Process):
         half_size = input_size // 2
         slices = []
         for r, c in zip(properties['centroid-0'], properties['centroid-1']):
-            slice = xp.ones((input_size, input_size), dtype=without_bg.dtype)*np.iinfo(without_bg.dtype).max
-            r1, r2 = max(0, int(r) - half_size), min(int(r) + half_size,  without_bg.shape[0])
-            c1, c2 = max(0, int(c) - half_size), min(int(c) + half_size,  without_bg.shape[1])
+            patch = torch.full(
+                (input_size, input_size),
+                torch.iinfo(without_bg.dtype).max,
+                dtype=without_bg.dtype,
+                device=without_bg.device,
+            )
+            r_center, c_center = int(r.item()), int(c.item())
+            r1 = max(0, r_center - half_size)
+            r2 = min(r_center + half_size, without_bg.shape[0])
+            c1 = max(0, c_center - half_size)
+            c2 = min(c_center + half_size, without_bg.shape[1])
             r_shift = input_size - (r2 - r1)
             c_shift = input_size - (c2 - c1)
-            slice[r_shift // 2:r_shift // 2 + (r2 - r1), c_shift // 2:c_shift // 2 + (c2 - c1)] = without_bg[r1:r2, c1:c2]            
+            patch[
+                r_shift // 2 : r_shift // 2 + (r2 - r1),
+                c_shift // 2 : c_shift // 2 + (c2 - c1),
+            ] = without_bg[r1:r2, c1:c2]
             if invert:
-                slice = np.iinfo(without_bg.dtype).max - slice
-            slices.append(slice)
-        slice_stack = xp.stack(slices, axis=0)
-        if cp:
+                patch = torch.iinfo(without_bg.dtype).max - patch
+            slices.append(patch)
+        slice_stack = torch.stack(slices, dim=0)
+        if slice_stack.is_cuda:
             # Not that TF_FORCE_GPU_ALLOW_GROWTH needs to be set, otherwise Tensorflow will reserve all available memory
-            # And no longer leave any space for cupy
+            # And no longer leave memory for other CUDA users
             import tensorflow as tf
-            slice_stack_dlpack = slice_stack.toDlpack()
+            slice_stack_dlpack = torch.utils.dlpack.to_dlpack(slice_stack)
             slice_stack = tf.experimental.dlpack.from_dlpack(slice_stack_dlpack)
-        return model.predict(slice_stack[..., None])
+            return model.predict(slice_stack[..., None])
+        return model.predict(slice_stack[..., None].cpu().numpy())
 
 
     def track_objects(self, idx, without_bg):
@@ -469,8 +483,15 @@ class Tracker(Process):
         for nn_feature, nn_data in self.nn_features.items():
             model = nn_data["model"]
             input_size = model.input_shape[1]
+            if properties["centroid-0"].numel() == 0:
+                properties[nn_data["column"]] = torch.empty(
+                    0, dtype=torch.float32, device=without_bg.device
+                )
+                continue
             model_prediction = self.apply_model(without_bg, model, input_size, properties)
-            properties[nn_data["column"]] = np.squeeze(model_prediction)
+            properties[nn_data["column"]] = torch.as_tensor(
+                model_prediction, device=without_bg.device
+            ).reshape(-1)
         self.logger.debug("Finished tracking/determining properties", extra={'index': idx})
         return properties
 
