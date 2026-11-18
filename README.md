@@ -52,11 +52,6 @@ The same environment uses CUDA GPU acceleration on Linux/Windows (CUDA 12) and M
 
 The first run will set up a conda environment and install the dependencies, later runs will re-use the existing environment.
 
-To use the z prediction (which uses keras and Tensorflow), use the `tf` environment, e.g.:
-```
-$ pixi run -e tf gui
-```
-
 #### uv
 First, install `uv` itself if you haven't already, following the [`uv` documentation](https://docs.astral.sh/uv/getting-started/installation/).
 

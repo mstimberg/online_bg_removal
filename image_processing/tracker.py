@@ -262,6 +262,15 @@ def compute_otsu_threshold(valid_pixels):
     return threshold
 
 
+def load_z_model(path, device):
+    # Exported program: contains the architecture, no class definition needed
+    extra_files = {"input_size": ""}
+    program = torch.export.load(path, extra_files=extra_files)
+    model = program.module().to(device)
+    model.input_size = int(extra_files["input_size"])
+    return model
+
+
 class Tracker(Process):
     def __init__(self, pixel_size, min_area, max_area, target_folder, roi_size, features, track_tasks, link, zip_tracking_file, track_settings):
         super().__init__()
@@ -282,15 +291,11 @@ class Tracker(Process):
         if 'orientation' in features:
             props.append("orientation")
         self.regionprops = tuple(props)
+        self.device = get_torch_device()
         self.nn_features = {}
         for feature in (set(features) - set(['ellipse', 'orientation', 'movement'])):
             try:
-                from tensorflow.keras.models import load_model
-            except ImportError:
-                warnings.warn(f"Cannot calculate feature '{feature}', tensorflow/keras import failed")
-                continue
-            try:
-                model = load_model(features[feature]["model-file"], custom_objects={'modified_mae' : None, 'mean_abs_difference_metric':None, 'combined_loss':None})
+                model = load_z_model(features[feature]["model-file"], self.device)
             except Exception as ex:
                 warnings.warn(f"Could not load model for feature '{feature}': {ex}")
                 continue
@@ -299,7 +304,6 @@ class Tracker(Process):
         self.track_tasks = track_tasks
         self.columns = None
         self.cuda_stream = None
-        self.device = get_torch_device()
         self.start_time = None
         self.failure_counter = collections.defaultdict(int)
         self.logger = None
@@ -463,16 +467,9 @@ class Tracker(Process):
             if invert:
                 patch = torch.iinfo(without_bg.dtype).max - patch
             slices.append(patch)
-        slice_stack = torch.stack(slices, dim=0)
-        if slice_stack.is_cuda:
-            # Not that TF_FORCE_GPU_ALLOW_GROWTH needs to be set, otherwise Tensorflow will reserve all available memory
-            # And no longer leave memory for other CUDA users
-            import tensorflow as tf
-            slice_stack_dlpack = torch.utils.dlpack.to_dlpack(slice_stack)
-            slice_stack = tf.experimental.dlpack.from_dlpack(slice_stack_dlpack)
-            return model.predict(slice_stack[..., None])
-        return model.predict(slice_stack[..., None].cpu().numpy())
-
+        slice_stack = torch.stack(slices, dim=0)[:, None].to(torch.float32)
+        with torch.no_grad():
+            return model(slice_stack)
 
     def track_objects(self, idx, without_bg):
         # 'labels' is just passed through to avoid re-allocating memory
@@ -483,7 +480,7 @@ class Tracker(Process):
         properties = extract_properties(idx, images, objects, indices_all, self.regionprops)
         for nn_feature, nn_data in self.nn_features.items():
             model = nn_data["model"]
-            input_size = model.input_shape[1]
+            input_size = model.input_size
             if properties["centroid-0"].numel() == 0:
                 properties[nn_data["column"]] = torch.empty(
                     0, dtype=torch.float32, device=without_bg.device

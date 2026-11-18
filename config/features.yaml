@@ -29,6 +29,6 @@ z-prediction:
   doc: Adds a 'z' column with the predicted depth
   dependencies:
     - track
-  model-file: trained/best_z_simple_conv_noise_4x.tf
+  model-file: trained/best_z_simple_conv_noise_4x.pt2
   column-name: z
   

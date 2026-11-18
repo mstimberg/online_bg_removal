@@ -30,15 +30,6 @@ tqdm = ">=4.68.4,<5"
 pytorch = "*"
 kornia = ">=0.8.2,<0.8.3"
 
-[feature.tf.pypi-dependencies]
-tensorflow = ">=2.11"
-
-[feature.tf.dependencies]
-keras = ">=2.11"
-
-[activation.env]
-TF_FORCE_GPU_ALLOW_GROWTH = "true"
-
 [target.unix.activation.env]
 LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:$CONDA_PREFIX/lib"
 
@@ -68,7 +59,6 @@ lap = ">=0.5.12"
 norfair = "*"
 
 [environments]
-tf = ["tf"]
 yolo = ["yolo"]
 
 [tasks]
