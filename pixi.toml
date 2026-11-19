@@ -65,3 +65,4 @@ yolo = ["yolo"]
 
 [tasks]
 gui = "python background_remover.pyw"
+yolo-gui = { cmd = "python yolo_background_remover.pyw", default-environment = "yolo" }

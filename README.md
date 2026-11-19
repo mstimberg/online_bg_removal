@@ -11,13 +11,11 @@ This tool is used in our lab to record microscope images of Paramecia, remove th
     - [Getting the code](#getting-the-code)
     - [Installing the dependencies](#installing-the-dependencies)
       - [pixi](#pixi)
-      - [uv](#uv)
-      - [pip](#pip)
   - [License](#license)
   - [Authors](#authors)
 
 > [!WARNING]
-> Only the `pixi` installation instructions and configuration files are up-to-date for using the z-prediction with Tensorflow
+> Only the `pixi` installation instructions are up-to-date and tested.
 
 ## Installation
 ### Qt6
@@ -26,9 +24,6 @@ libraries with `sudo apt install libqt6widgets6t64`. For other operating systems
 
 ### CUDA
 GPU acceleration is optional, but can signficantly improve the processing speed and make the difference for everything running in real-time or not. As for the *Qt* libraries, a CUDA 12.x toolkit is installed automatically if you use `pixi`. If you are not using such an environment, you'll have to take care of install CUDA 12.x yourself, see the [CUDA toolkit documentation](https://docs.nvidia.com/cuda/) for details.
-
-> [!IMPORTANT]
-> GPU acceleration is currently only supported for Windows and Linux.
 
 ### Getting the code
 First, clone the repository, e.g. with
@@ -39,7 +34,7 @@ $ git clone https://github.com/mstimberg/online_bg_removal.git
 Alternatively, you can download and unzip the [ZIP archive from GitHub](https://github.com/mstimberg/online_bg_removal/archive/refs/heads/main.zip).
 
 ### Installing the dependencies
-Below we list various ways of installing the required dependencies for this project. **You will only need to use one of the options!** Note that we recommend using `pixi`, since its environment also take care of installing the required *Qt* library (see above).
+We recommend using **pixi**, please follow the instructions below:
 
 #### pixi
 First, install `pixi` itself if you haven't already, see https://pixi.sh/latest/.
@@ -48,46 +43,9 @@ In the project's directory run
 ```
 $ pixi run gui
 ```
-The same environment uses CUDA GPU acceleration on Linux/Windows (CUDA 12) and Metal (MPS) on Apple silicon Macs. To use the YOLO-based tool, use `pixi run -e yolo python yolo_background_remover.pyw`.
+The same environment uses CUDA GPU acceleration on Linux/Windows (CUDA 12) and Metal (MPS) on Apple silicon Macs. To use the YOLO-based tool, use `pixi run yolo-gui`.
 
 The first run will set up a conda environment and install the dependencies, later runs will re-use the existing environment.
-
-#### uv
-First, install `uv` itself if you haven't already, following the [`uv` documentation](https://docs.astral.sh/uv/getting-started/installation/).
-
-In the project's directory run
-```
-$ uv run background_remover.pyw
-```
-or (to use GPU acceleration)
-```
-$ uv run --extra gpu background_remover.pyw
-```
-The first run will set up a virtual environment and install the dependencies, later runs will re-use the existing environment.
-
-#### pip
-We highly recommend to first create a virtual environment for the project (note that this needs an existing Python installation with the `venv` module which is sometimes packages separately). In the project's directory run
-```
-$ python3 -m venv venv
-```
-And then activate the environment. On Linux
-```
-$ source venv/bin/activate
-```
-On Windows
-```
-$ venv\Scripts\activate
-```
-Then, install the requirements with either
-```
-$ pip install -r requirements.txt
-```
-or
-```
-$ pip install -r requirements_gpu.txt
-```
-depending on whether you want to use GPU acceleration or not.
-
 
 ## License
 This work is licensed under the European Union Public Licence  v1.2, see the [LICENSE](./LICENSE) file.
