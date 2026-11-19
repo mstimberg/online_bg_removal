@@ -796,7 +796,8 @@ class YoloBackgroundRemover(QtCore.QThread):
         video_queue,
         file_queue,
         link_tracks,
-        track_settings,        
+        track_settings,
+        video_full_images=False,
     ):
         super().__init__(parent=progress_dialog)
         self.progress_dialog = progress_dialog
@@ -807,6 +808,7 @@ class YoloBackgroundRemover(QtCore.QThread):
         self.link_tracks = link_tracks
         self.track_settings = track_settings
         self.video_tasks = video_queue
+        self.video_full_images = video_full_images
         self.file_tasks = file_queue
         self._last_idx = -1
         # We store the original file names for later
@@ -991,22 +993,21 @@ class YoloBackgroundRemover(QtCore.QThread):
                     idx - buffer_size + i + 1,
                 )
                 self.task_queue.task_done(index=idx - buffer_size + i + 1, measure=False)
-            self.buffer.clear()
-
             if self.video_tasks is not None:
                 logger.debug(
                     f"Background remover: submitted video task for frames {idx - buffer_size + 1}–{idx}",
                     extra={"index": idx},
                 )
-                self.video_tasks.put(
-                    {
-                        "idx": idx,
-                        "n_frames": buffer_size,
-                        "epoch": epoch,
-                        "relative_start_idx": relative_idx - buffer_size + 1,
-                        "discard": False,
-                    }
-                )
+                video_task = {
+                    "idx": idx,
+                    "n_frames": buffer_size,
+                    "epoch": epoch,
+                    "relative_start_idx": relative_idx - buffer_size + 1,
+                    "discard": False,
+                }
+                if self.video_full_images:
+                    video_task["frames"] = [frame.copy() for frame in self.buffer]
+                self.video_tasks.put(video_task)
 
         except Exception:
             logger.exception(
@@ -1016,9 +1017,9 @@ class YoloBackgroundRemover(QtCore.QThread):
         finally:
             self.buffer.clear()
 
-    def finish_frames(self, epoch, relative_idx_start, final, discard):
+    def finish_frames(self, epoch, epoch_start_idx, final, discard):
         if not discard:
-            self.handle_buffer(self._last_idx, epoch, relative_idx_start)
+            self.handle_buffer(self._last_idx, epoch, self._last_idx - epoch_start_idx)
 
         if self.video_tasks is not None:
             # Request merging of video files
@@ -1291,6 +1292,7 @@ class VideoThread(QtCore.QThread):
         file_queue,
         delete_compressed=False,
         fps=15,
+        full_images=False,
     ):
         super().__init__(parent)
         self.movie_dir = movie_dir
@@ -1300,6 +1302,7 @@ class VideoThread(QtCore.QThread):
         self.file_queue = file_queue
         self.delete_compressed = delete_compressed
         self.fps = fps
+        self.full_images = full_images
         self.processes_and_dirs = []
         self.movie_list = []
 
@@ -1356,7 +1359,7 @@ class VideoThread(QtCore.QThread):
                 task = self.task_queue.get(timeout=1)
             except queue.Empty:
                 continue
-            logger.debug("New task for VideoThread: " + str(task))
+            logger.debug("New task for VideoThread: idx=%s", task.get("idx"))
 
             if task.get('stop', False):
                 logger.info("Received stop signal, merging videos")
@@ -1386,11 +1389,10 @@ class VideoThread(QtCore.QThread):
             if epoch == -1:
                 start_idx = last_idx - n_frames + 1
             else:
-                start_idx = relative_start_idx - n_frames + 1
+                start_idx = relative_start_idx
             frames = np.arange(start_idx, start_idx + n_frames)
-            # Unfortunately, ffmpeg only accepts either globs or sequences of files, but does not have
-            # a way to select a specific set of files. To work around this limitation, we create hardlinks
-            # in a separate directory and delete them afterwards
+            # Use a separate sequence for each batch; masked frames are hardlinked
+            # and full ROI frames are written directly to this temporary directory.
             temp_movie_dir = os.path.join(
                 self.movie_dir, f"temp{last_idx-n_frames+1}_{last_idx+1}"
             )
@@ -1417,15 +1419,17 @@ class VideoThread(QtCore.QThread):
                     )
                 )
             os.mkdir(temp_movie_dir)
-            for fname in fnames.values():
-                src, dest = os.path.join(self.image_dir, "frames", fname), os.path.join(
-                    temp_movie_dir, fname
-                )
-                while not verify_tiff(src):
-                    logger.debug(f"Waiting for file '{src}' to be written")
-                    self.thread().msleep(100)
-                logger.debug(f"File '{src}' looks fine, going ahead with video")
-                os.link(src, dest)
+            for i, fname in enumerate(fnames.values()):
+                dest = os.path.join(temp_movie_dir, fname)
+                if self.full_images:
+                    tifffile.imwrite(dest, task["frames"][i])
+                else:
+                    src = os.path.join(self.image_dir, "frames", fname)
+                    while not verify_tiff(src):
+                        logger.debug(f"Waiting for file '{src}' to be written")
+                        self.thread().msleep(100)
+                    logger.debug(f"File '{src}' looks fine, going ahead with video")
+                    os.link(src, dest)
             movie_fname = os.path.abspath(
                 os.path.join(self.movie_dir, f"part_{len(self.movie_list):06d}.mp4")
             )
@@ -1439,7 +1443,7 @@ class VideoThread(QtCore.QThread):
                 "-framerate",
                 fps,
                 "-start_number",
-                str(start_idx),
+                str(start_idx + 1),
                 "-i",
                 input_fname_pattern,
                 "-an",
@@ -1872,6 +1876,7 @@ class ProgressDialog(QtWidgets.QDialog):
         fileno_step,      
         inference_params,
         record_video,
+        video_full_images,
         link_tracks,
         track_settings,
         read_function,
@@ -1917,6 +1922,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self.estimated_framerate = 0
         self.inference_params = inference_params
         self.record_video = record_video
+        self.video_full_images = video_full_images
         self.link_tracks = link_tracks
         self.track_settings = track_settings
         self.bg_params = bg_params
@@ -2126,6 +2132,7 @@ class ProgressDialog(QtWidgets.QDialog):
                 file_queue=self.file_write_queue,
                 delete_compressed=self.file_write_params["delete_compressed_files"],
                 fps=self.file_write_params["fps"],
+                full_images=self.video_full_images,
             )
 
         self.background_remover = YoloBackgroundRemover(
@@ -2138,6 +2145,7 @@ class ProgressDialog(QtWidgets.QDialog):
             file_queue=self.file_write_queue,
             link_tracks=self.link_tracks,
             track_settings=self.track_settings,
+            video_full_images=self.video_full_images,
         )
         wait_for = 1
         if self.video_thread:
@@ -2193,6 +2201,7 @@ class ProgressDialog(QtWidgets.QDialog):
             "video": {
                 "enabled": self.record_video,
                 "fps": self.file_write_params["fps"],
+                "full_images": self.video_full_images,
             },
             "filename_prefix": self.bg_params["filename_prefix"],
             "archive_compressed_files": self.archive_compressed_files,
@@ -3009,11 +3018,21 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         self.record_video.setChecked(prev_settings.get("video", {}).get("enabled", True))
         target_group_layout.addWidget(self.record_video)
 
+        self.video_full_images = QtWidgets.QCheckBox("Video: full ROI images")
+        self.video_full_images.setToolTip(
+            "Write the entire selected ROI to the video instead of only detected cells."
+        )
+        self.video_full_images.setChecked(prev_settings.get("video", {}).get("full_images", False))
+        self.video_full_images.setEnabled(self.record_video.isChecked())
+        self.record_video.toggled.connect(self.video_full_images.setEnabled)
+        target_group_layout.addWidget(self.video_full_images)
+
         def switch_delete_compressed_files():
             self.delete_compressed_files.setEnabled(self.record_video.isChecked())
             if not self.record_video.isChecked():
                 self.delete_compressed_files.setChecked(False)
         self.record_video.stateChanged.connect(switch_delete_compressed_files)
+        switch_delete_compressed_files()
         layout = QtWidgets.QHBoxLayout()
         fps_label = QtWidgets.QLabel("F&PS: ")
         self.framerate = QtWidgets.QDoubleSpinBox()
@@ -3341,6 +3360,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             fileno_step=index_step,
             inference_params=inference_params,
             record_video=self.record_video.isChecked(),
+            video_full_images=self.record_video.isChecked() and self.video_full_images.isChecked(),
             link_tracks=self.link_tracks.isChecked(),
             track_settings=track_settings,
             read_function=read_functions[self.read_library.currentText()],
