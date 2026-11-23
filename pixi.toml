@@ -10,6 +10,7 @@ platforms = [
   "win-64",
   "osx-arm64",
 ]
+requires-pixi = ">=0.71"
 
 [dependencies]
 imageio = ">=2.37.0,<3"
