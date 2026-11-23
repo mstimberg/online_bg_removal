@@ -2597,7 +2597,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             logger.warning(f"Could not load last settings: {ex}")            
 
         self.setWindowTitle("Yolo cell detection/tracking")
-        self.resize(1000, 800)
+        # Set window to maximum possible height
+        screen = QtWidgets.QApplication.primaryScreen()
+        screen_geometry = screen.geometry()
+        self.resize(1000, screen_geometry.height() - 10)
         self.central_widget = QtWidgets.QWidget()
         self.setCentralWidget(self.central_widget)
         # Only display either source images or background image
@@ -2928,7 +2931,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
 
         controls_layout.addWidget(target_group)
 
-        # Run button
+        # Run button - keep this outside the scroll area so it's always visible
         self.run_button = QtWidgets.QPushButton("Proceed")
         palette = self.run_button.palette()
         palette.setColor(QtGui.QPalette.Button, QtGui.QColor("green"))
@@ -2936,10 +2939,24 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         self.run_button.setAutoFillBackground(True)
         self.run_button.clicked.connect(self.proceed)
 
-        controls_layout.addWidget(self.run_button)
-
+        # Create a layout that contains both the scrollable controls and the button
+        main_controls_layout = QtWidgets.QVBoxLayout()
+        main_controls_layout.setSpacing(10)  # Add spacing between elements
+        
+        # Wrap controls in a scroll area to allow scrolling when window is too small
+        controls_scroll_area = QtWidgets.QScrollArea()
+        controls_scroll_area.setWidgetResizable(True)
+        controls_scroll_area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        controls_scroll_area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        controls_scroll_area_widget = QtWidgets.QWidget()
+        controls_scroll_area_widget.setLayout(controls_layout)
+        controls_scroll_area.setWidget(controls_scroll_area_widget)
+        
+        main_controls_layout.addWidget(controls_scroll_area)
+        main_controls_layout.addWidget(self.run_button)
+        
         self.layout = QtWidgets.QHBoxLayout()
-        self.layout.addLayout(controls_layout, 0.5)
+        self.layout.addLayout(main_controls_layout, 0.5)
         self.layout.addWidget(splitter, 1.0)
 
         # Status bar
