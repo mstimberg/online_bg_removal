@@ -986,15 +986,20 @@ class InitialBackgroundCalculator:
         self.width = width
         self.height = height
         self.dtype = dtype
-        self.frames = torch.empty((0, height, width), dtype=dtype)
+        self.frames = None
         self._n_frames = 0
         # We cache the background to not recalculate e.g. for switch to dark field
         self._prev_background = None
         self._prev_bg_frames = None
 
     def resize(self, n_frames):
+        if self.frames is None:
+            self.frames = torch.empty((n_frames, self.height, self.width), dtype=self.dtype)
+            return self.frames
+        
         if n_frames < self.frames.shape[0]:
             return  # nothing to do
+        
         self.frames.resize_((n_frames, self.height, self.width))
         self._n_frames = min(n_frames, self._n_frames)
 
