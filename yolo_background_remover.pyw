@@ -17,7 +17,6 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from multiprocessing import JoinableQueue, set_start_method
@@ -41,131 +40,16 @@ from ultralytics.models.yolo.detect.predict import DetectionPredictor
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-from image_processing.device import empty_cache, get_torch_device
+from image_processing.device import empty_cache
 from image_processing.tracker import extract_patches_centroid_theta
 from image_processing.trajectory_analysis import (
     calculate_features,
     mark_avoiding_reactions_from_motion,
     segments_from_table,
 )
+from config.config import *  # noqa: F401,F403
 
 pg.setConfigOptions(imageAxisOrder="row-major")
-
-DEFAULT_MIN_AREA = 400
-DEFAULT_MAX_AREA = 12500
-
-MASK_COLOR = (255, 195, 0)
-PREVIEW_EVERY = 100  # Show a preview image every X frames
-
-MAX_FILE_READ_THREADS = 4
-
-FFMPEG_VCODEC = "libx264"
-FFMPEG_PRESET = "fast"
-FFMPEG_PIX_FMT = "yuv420p"
-CONSOLE_LOG_LEVEL = logging.WARNING
-FILE_LOG_LEVEL = logging.INFO
-
-MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in parallel
-
-FRAMES_PER_ZIP = 1_000_000  # a single zip file...
-
-# CUDA if available, then MPS on Apple silicon, otherwise CPU
-DEVICE = get_torch_device()
-
-# Class to store settings, docs, type, and min/max (or options) for each parameter
-@dataclass
-class Setting:
-    """Class to store settings, docs, type, and min/max (or options) for each parameter"""
-    name: str
-    doc: str
-    type: type
-    unit: str|None = None
-    str_evaluate: bool = False
-    zero_as_none: bool = False  # If True, 0 is treated as None
-    min: float|None = None
-    max: float|None = None
-    options: list|None = None
-    default: object = None
-
-
-DEFAULT_TRACK_SETTINGS = {
-    "package": "trackpy",
-    "packages": {
-        "trackpy": {
-            "maximum_speed": Setting(
-                name="maximum_speed",
-                doc="The maximum speed at which features can move (will be translated into a maximum pixel distance between frames)",
-                type=float,
-                unit="µm/s",
-                default=3000,
-                min=0,
-                max=10000,
-            ),
-            "memory": Setting(
-                name="memory",
-                doc="The maximum time during which a feature can vanish, then reappear nearby (will be converted into frames)",
-                unit="s",
-                default=0.5,
-                type=float,
-                min=0,
-                max=10,
-            ),
-            "adaptive_stop": Setting(
-                name="adaptive_stop",
-                doc="If not None, when encountering an oversize subnet, retry by progressively reducing maximum_speed until the subnet is solvable. If maximum_speed becomes <= adaptive_stop, give up and raise a SubnetOversizeException.",
-                zero_as_none=True,
-                min=0,
-                max=10000,
-                unit="µm/s",
-                default=0,
-                type=float,
-            ),
-            "adaptive_step": Setting(
-                name="adaptive_step",
-                doc="Reduce search_range by multiplying it by this factor.",
-                default=0.95,
-                min=0,
-                max=1.0,
-                type=float,
-            ),
-            "neighbor_strategy": Setting(
-                name="neighbor_strategy",
-                doc="Algorithm used to identify nearby features. Default 'KDTree'.",
-                type=str,
-                default="KDTree",
-                options=["KDTree", "BTree"],
-            ),
-            "link_strategy": Setting(
-                name="link_strategy",
-                doc="Algorithm used to resolve subnetworks of nearby particles. 'auto' uses hybrid (numba+recursive) if available. 'drop' causes particles in subnetworks to go unlinked.",
-                type=str,
-                default="auto",
-                options=[
-                    "recursive",
-                    "nonrecursive",
-                    "numba",
-                    "hybrid",
-                    "drop",
-                    "auto",
-                ],
-            ),
-        },
-    }
-}
-
-DEFAULT_TRACK_SETTINGS["packages"]["norfair"] = {
-    "maximum_speed": DEFAULT_TRACK_SETTINGS["packages"]["trackpy"]["maximum_speed"],
-    "memory": DEFAULT_TRACK_SETTINGS["packages"]["trackpy"]["memory"],
-    "initialization_delay": Setting(
-        name="initialization_delay",
-        doc="The time to wait before starting to track. It must be smaller than `memory` or otherwise the object would never be initialized.",
-        type=float,
-        min=0,
-        max=10,
-        unit="s",
-        default=0.2,
-    ),
-}
 
 DEFAULT_TRACK_SETTINGS["packages"]["yolo"] = {
     "tracker_type": Setting(
@@ -235,7 +119,6 @@ class SettingGUI(QtWidgets.QWidget):
                 settings[setting] = widget.value()
         return settings
 
-TRACE = False
 if TRACE:
     from viztracer import get_tracer
 
@@ -1275,9 +1158,6 @@ class InitialBackgroundCalculator:
             np.clip(np.invert(frame), background_inv, None) - background_inv
         )
         return removed
-
-
-DEFAULT_BUFFERSIZE = 50
 
 
 class VideoThread(QtCore.QThread):
