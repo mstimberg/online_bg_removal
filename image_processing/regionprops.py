@@ -85,6 +85,28 @@ def determine_images(
     return images, objects, indices_all
 
 
+def calculate_axis_properties(
+    covariance_xx: torch.Tensor,
+    covariance_yy: torch.Tensor,
+    covariance_xy: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return axis lengths and CCW major-axis angle from Cartesian x/y covariance."""
+    half_trace = (covariance_xx + covariance_yy) * 0.5
+    radius = torch.sqrt(
+        ((covariance_xx - covariance_yy) * 0.5).square() + covariance_xy.square()
+    )
+    minor_axis_length = 4 * (half_trace - radius).clamp_min(0).sqrt()
+    major_axis_length = 4 * (half_trace + radius).clamp_min(0).sqrt()
+    # Preserve the historical tracker convention for equal moments, including
+    # the arbitrary angle of isotropic shapes.
+    orientation = torch.where(
+        covariance_xx == covariance_yy,
+        torch.where(covariance_xy < 0, -torch.pi / 4, torch.pi / 4),
+        torch.atan2(2 * covariance_xy, covariance_xx - covariance_yy) / 2,
+    )
+    return major_axis_length, minor_axis_length, orientation
+
+
 def determine_properties(
     labels: torch.Tensor,
     start_frame_idx: int,
@@ -155,21 +177,14 @@ def extract_properties(
             mu20 = centered[:, 0].square().sum() / mass
             mu02 = centered[:, 1].square().sum() / mass
             mu11 = (centered[:, 0] * centered[:, 1]).sum() / mass
-            # Closed-form eigenvalues of the symmetric 2x2 inertia tensor
-            half_trace = (mu20 + mu02) / 2
-            radius = torch.sqrt(((mu20 - mu02) / 2).square() + mu11.square())
-            eigenvalues = torch.stack((half_trace - radius, half_trace + radius))
-            minor_axis_length.append(4 * eigenvalues[0].clamp_min(0).sqrt())
-            major_axis_length.append(4 * eigenvalues[1].clamp_min(0).sqrt())
+            # Rows increase downwards, so negate row/column covariance for Cartesian y.
+            major_length, minor_length, orientation = calculate_axis_properties(
+                mu02, mu20, -mu11
+            )
+            major_axis_length.append(major_length)
+            minor_axis_length.append(minor_length)
             if "orientation" in regionprops:
-                a, b, c = mu02, -mu11, mu20
-                orientations.append(
-                    torch.where(
-                        a == c,
-                        torch.where(b < 0, -torch.pi / 4, torch.pi / 4),
-                        torch.atan2(2 * b, a - c) / 2,
-                    )
-                )
+                orientations.append(orientation)
     else:
         centroid = [
             torch.stack(

@@ -40,14 +40,15 @@ from ultralytics.models.yolo.detect.predict import DetectionPredictor
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
+from config.config import *  # noqa: F401,F403
 from image_processing.device import empty_cache
+from image_processing.preview import create_axis_ellipse
 from image_processing.tracker import extract_patches_centroid_theta
 from image_processing.trajectory_analysis import (
     calculate_features,
     mark_avoiding_reactions_from_motion,
     segments_from_table,
 )
-from config.config import *  # noqa: F401,F403
 
 pg.setConfigOptions(imageAxisOrder="row-major")
 
@@ -2070,6 +2071,11 @@ class ProgressDialog(QtWidgets.QDialog):
         # Write a yaml file with the basic settings that were used
         roi_slice = self.bg_params["roi_slice"]
         settings = {
+            "angle_convention": {
+                "zero": "horizontal",
+                "pi_over_4": "bottom-left to top-right",
+                "unit": "radians",
+            },
             "start": datetime.now(),
             "original_size": list(self.bg_params["original_size"]),
             "dark_field": self.bg_params["dark_field"],
@@ -2077,7 +2083,7 @@ class ProgressDialog(QtWidgets.QDialog):
             "roi_size": [
                 roi_slice[1].stop - roi_slice[1].start,
                 roi_slice[0].stop - roi_slice[0].start,
-            ],        
+            ],
             "video": {
                 "enabled": self.record_video,
                 "fps": self.file_write_params["fps"],
@@ -2086,7 +2092,7 @@ class ProgressDialog(QtWidgets.QDialog):
             "filename_prefix": self.bg_params["filename_prefix"],
             "archive_compressed_files": self.archive_compressed_files,
             "read_function": self.read_function.__name__,
-            "inference": self.inference_params,            
+            "inference": self.inference_params,
         }
         settings["inference"]["end2end"] = False
         if self.link_tracks:
@@ -3397,8 +3403,8 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         self.masked_file_preview = masked_file
         pen_color = QtGui.QColor("#C80000")
         pen_color.setAlpha(120)
-        for (cx, cy), angle, w, h, confidence, (x1, y1, x2, y2) in zip(
-            centroids, orientations, widths, lengths, confidence, boxes
+        for (cx, cy), angle, length, width, confidence, (x1, y1, x2, y2) in zip(
+            centroids, orientations, lengths, widths, confidence, boxes
         ):
             square = QtWidgets.QGraphicsRectItem(x1, y1, x2-x1, y2-y1)            
             square.setPen(pg.mkPen(pen_color, width=1))
@@ -3414,9 +3420,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             center_dot.setPen(pg.mkPen(pen_color, width=1))
             center_dot.setBrush(pg.mkBrush(pen_color))
             self.masked_preview.getView().addItem(center_dot)
-            ellipse = QtWidgets.QGraphicsEllipseItem(cx - w/2, cy - h/2, w, h)
-            ellipse.setTransformOriginPoint(cx, cy)
-            ellipse.setRotation(np.rad2deg(angle))
+            ellipse = create_axis_ellipse(cx, cy, length, width, angle)
             ellipse.setPen(pg.mkPen(pen_color, width=1))
             self.masked_preview.getView().addItem(ellipse)
 

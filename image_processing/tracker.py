@@ -12,14 +12,14 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from multiprocessing import Process
 
-import numpy as np
-
 import imageio.v3 as imageio
+import numpy as np
 import pandas as pd
 import torch
 
 from image_processing.device import get_torch_device
 from image_processing.regionprops import (
+    calculate_axis_properties,
     determine_images,
     determine_labels,
     extract_properties,
@@ -182,9 +182,6 @@ def extract_patches_centroid_theta(image, boxes_float):
         M00 = patches.sum(dim=(1, 2))
         M10 = (patches * y_local).sum(dim=(1, 2))
         M01 = (patches * x_local).sum(dim=(1, 2))
-        M11 = (patches * y_local * x_local).sum(dim=(1, 2))
-        M20 = (patches * y_local * y_local).sum(dim=(1, 2))
-        M02 = (patches * x_local * x_local).sum(dim=(1, 2))
 
         valid_mass = M00 > 0
         safe_M00 = torch.where(valid_mass, M00, torch.ones_like(M00))
@@ -198,32 +195,18 @@ def extract_patches_centroid_theta(image, boxes_float):
         cy = torch.where(valid_mass, cy, fallback_cy)
         cx = torch.where(valid_mass, cx, fallback_cx)
 
-        mu20 = M20 * invM00 - cy * cy
-        mu02 = M02 * invM00 - cx * cx
-        mu11 = M11 * invM00 - cy * cx
+        centered_y = y_local - cy[:, None, None]
+        centered_x = x_local - cx[:, None, None]
+        mu20 = (patches * centered_y.square()).sum(dim=(1, 2)) * invM00
+        mu02 = (patches * centered_x.square()).sum(dim=(1, 2)) * invM00
+        mu11 = (patches * centered_y * centered_x).sum(dim=(1, 2)) * invM00
         mu20 = torch.where(valid_mass, mu20, torch.zeros_like(mu20))
         mu02 = torch.where(valid_mass, mu02, torch.zeros_like(mu02))
         mu11 = torch.where(valid_mass, mu11, torch.zeros_like(mu11))
 
-        covariance = torch.stack(
-            [
-                torch.stack([mu20, mu11], dim=1),
-                torch.stack([mu11, mu02], dim=1),
-            ],
-            dim=1,
-        )
-        # Closed-form eigenvalues of the symmetric 2x2 covariance matrix
-        half_trace = (mu20 + mu02) * 0.5
-        radius = torch.sqrt(((mu20 - mu02) * 0.5) ** 2 + mu11**2)
-        minor_axis_length = 4.0 * torch.sqrt((half_trace - radius).clamp_min(0))
-        major_axis_length = 4.0 * torch.sqrt((half_trace + radius).clamp_min(0))
-        
-        mu2_diff = mu20 - mu02
-        # Negated for angle in image coordinates (y → downwards)
-        theta = -torch.where(
-            mu2_diff == 0,
-            torch.where(mu11 < 0, -np.pi / 4, np.pi / 4),
-            0.5 * torch.arctan2(2 * mu11, mu2_diff),
+        # Rows increase downwards, so negate row/column covariance for Cartesian y.
+        major_axis_length, minor_axis_length, theta = calculate_axis_properties(
+            mu02, mu20, -mu11
         )
         theta = torch.where(valid_mass, theta, torch.full_like(theta, float("nan")))
         centroid_x = x1.to(work_dtype) + cx

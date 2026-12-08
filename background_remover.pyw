@@ -38,13 +38,14 @@ from PySide6.QtCore import Qt
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
+from config.config import *  # noqa: F401,F403
+from image_processing.preview import create_axis_ellipse
 from image_processing.regionprops import (
     determine_images,
     determine_labels,
     extract_properties,
 )
 from image_processing.tracker import Tracker
-from config.config import *  # noqa: F401,F403
 
 
 # Convenience class to build simple GUI for settings
@@ -1847,6 +1848,11 @@ class ProgressDialog(QtWidgets.QDialog):
         # Write a yaml file with the basic settings that were used
         roi_slice = self.bg_params["roi_slice"]
         settings = {
+            "angle_convention": {
+                "zero": "horizontal",
+                "pi_over_4": "bottom-left to top-right",
+                "unit": "radians",
+            },
             "start": datetime.now(),
             "original_size": list(self.bg_params["original_size"]),
             "dark_field": self.bg_params["dark_field"],
@@ -2931,7 +2937,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             and self.subtracted_preview.getImageItem().image is not None
         ):
             image = torch.as_tensor(
-                np.array(self.subtracted_preview.getImageItem().image),
+                np.array(self.subtracted_preview.getImageItem().image).T,
                 device=TORCH_DEVICE,
             )
             min_area_pixels = self.min_track_area.value() / (self.pixel_size.value() ** 2)
@@ -3000,7 +3006,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
                 label = pg.TextItem(
                     f"{idx+1}", color=(200, 0, 0, 200), anchor=(0.5, 0.5)
                 )
-                label.setPos(y, x)
+                label.setPos(x, y)
                 self._track_labels.append(label)
                 self.subtracted_preview.getView().addItem(label)
 
@@ -3008,16 +3014,14 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             if self.feature_checkboxes["ellipse"].isChecked():
                 pen_color = QtGui.QColor("#C80000")
                 pen_color.setAlpha(200)
-                for x, y, l, w, a in zip(
-                    display_properties["centroid-0"],
+                for x, y, length, width, angle in zip(
                     display_properties["centroid-1"],
-                    display_properties["minor_axis_length"],
+                    display_properties["centroid-0"],
                     display_properties["major_axis_length"],
+                    display_properties["minor_axis_length"],
                     display_properties["orientation"],
                 ):
-                    ellipse = QtWidgets.QGraphicsEllipseItem(x - l / 2, y - w / 2, l, w)
-                    ellipse.setTransformOriginPoint(x, y)
-                    ellipse.setRotation(np.degrees(a))
+                    ellipse = create_axis_ellipse(x, y, length, width, angle)
                     ellipse.setPen(pg.mkPen(pen_color, width=1))
                     self.subtracted_preview.getView().addItem(ellipse)
                     self._track_ellipses.append(ellipse)
