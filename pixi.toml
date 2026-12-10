@@ -34,6 +34,9 @@ kornia = ">=0.8.2,<0.8.3"
 [pypi-dependencies]
 norfair-enough = "==2.4.3"
 
+[activation.env]
+PYTHONFAULTHANDLER = "1"
+
 [target.unix.activation.env]
 LD_LIBRARY_PATH = "$LD_LIBRARY_PATH:$CONDA_PREFIX/lib"
 
