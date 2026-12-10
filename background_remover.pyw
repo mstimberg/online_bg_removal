@@ -997,12 +997,15 @@ class InitialBackgroundCalculator:
         if self.frames is None:
             self.frames = torch.empty((n_frames, self.height, self.width), dtype=self.dtype)
             return self.frames
-        
-        if n_frames < self.frames.shape[0]:
+
+        if n_frames <= self.frames.shape[0]:
             return  # nothing to do
-        
-        self.frames.resize_((n_frames, self.height, self.width))
-        self._n_frames = min(n_frames, self._n_frames)
+
+        # Allocate a new tensor instead of resizing in place: numpy views created
+        # via .numpy() keep the old storage alive and make it non-resizable
+        new_frames = torch.empty((n_frames, self.height, self.width), dtype=self.dtype)
+        new_frames[: self._n_frames] = self.frames[: self._n_frames]
+        self.frames = new_frames
 
     def add_frame(self, frame):
         self.frames[self._n_frames] = torch.as_tensor(frame, dtype=self.dtype)
@@ -3247,10 +3250,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         # Force an update
         self.background_update.setValue(self.background_update.value())
         self.block_size.update_divisors(n_frames)
-        if self.bg_calc is not None and n_frames > len(self.bg_calc.frames):
+        if self.bg_calc is not None and n_frames > self.bg_calc._n_frames:
             # Read new frames to fill up the buffer
             read_function = read_functions[self.read_library.currentText()]
-            self.start_task("Reading files", n_frames - len(self.bg_calc.frames))
+            self.start_task("Reading files", n_frames - self.bg_calc._n_frames)
             self.bg_calc.resize(n_frames)
             for idx, full_path in enumerate(
                 self.filenames[self.bg_calc._n_frames : n_frames]
