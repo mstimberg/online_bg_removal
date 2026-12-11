@@ -3,6 +3,7 @@
 This tool is used in our lab to record microscope images of Paramecia, remove the background, and write the files to disk. It can optionally track the positions and features, and create a movie of the files in the end. Note that the tool does not take care of controlling the camera itself. Instead, a proprietary camera software continously writes uncompressed TIFF files for each camera image to disk. This software reads these files from the disk, removes the background, and writes new  compressed TIFF file to disk which are usually orders of magnitude smaller. It can also directly delete the original files to avoid running out of disk space for long recordings.
 
 Tracking angles describe the ellipse's major axis in radians: zero is horizontal, and positive angles tilt towards the top of the image.
+Connected-component labeling runs on the CPU using 4-connectivity, even when GPU acceleration is enabled.
 
 ## Table of contents
 - [Online background removal and cell tracking tool](#online-background-removal-and-cell-tracking-tool)

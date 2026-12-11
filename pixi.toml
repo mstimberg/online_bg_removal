@@ -29,7 +29,6 @@ numpy = "<2"
 imagecodecs = ">=2024.12.30,<2027"
 tqdm = ">=4.68.4,<5"
 pytorch = "*"
-kornia = ">=0.8.2,<0.8.3"
 
 [pypi-dependencies]
 norfair-enough = "==2.4.3"
@@ -64,8 +63,8 @@ onnxruntime = "*"
 [feature.yolo.pypi-dependencies]
 lap = ">=0.5.12"
 
-[environments]
-yolo = ["yolo"]
+[environments.yolo]
+features = ["yolo"]
 
 [tasks]
 gui = "python background_remover.pyw"

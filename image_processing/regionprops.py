@@ -1,20 +1,8 @@
-"""Segmentation and region properties of images using PyTorch and Kornia."""
+"""Segmentation and region properties of images using scikit-image and PyTorch."""
 
+import numpy as np
 import torch
-from kornia.contrib import connected_components
-
-
-def _label_components(image: torch.Tensor) -> torch.Tensor:
-    max_iterations = image.shape[-2] * image.shape[-1]
-    num_iterations = 1
-    labels = connected_components(image, num_iterations=num_iterations)
-    while num_iterations < max_iterations:
-        num_iterations = min(num_iterations * 2, max_iterations)
-        updated_labels = connected_components(image, num_iterations=num_iterations)
-        if torch.equal(labels, updated_labels):
-            return updated_labels
-        labels = updated_labels
-    return labels
+from skimage.measure import label
 
 
 def find_objects(labels: torch.Tensor) -> list[tuple[slice, slice]]:
@@ -53,25 +41,19 @@ def find_objects(labels: torch.Tensor) -> list[tuple[slice, slice]]:
 
 
 def determine_labels(
-    buffer: torch.Tensor, min_area_pixels: int, max_area_pixels: int
+    buffer: torch.Tensor, min_area_pixels: float, max_area_pixels: float
 ) -> torch.Tensor:
-    """Label foreground components and remove those outside the area limits."""
+    """Label 4-connected components on the CPU and return labels on the input device."""
     binary_image = (buffer.max() - buffer) > 0
-    image = binary_image.to(torch.float32).unsqueeze(0).unsqueeze(0)
-    component_labels = _label_components(image).squeeze(0).squeeze(0)
-    unique_labels, labels = torch.unique(
-        component_labels.to(torch.int64), sorted=True, return_inverse=True
+    labels = torch.as_tensor(
+        label(binary_image.cpu().numpy(), connectivity=1),
+        device=buffer.device,
+        dtype=torch.int64,
     )
-    if unique_labels[0] != 0:
-        labels += 1
-    labels = labels.reshape(binary_image.shape)
-    component_sizes = torch.bincount(
-        labels.reshape(-1), minlength=int(labels.max().item()) + 1
-    )
-
+    component_sizes = torch.bincount(labels.ravel())
     wrong_size = (component_sizes < min_area_pixels) | (
         component_sizes > max_area_pixels
-    )
+    )    
     labels[wrong_size[labels]] = 0
     return labels
 
