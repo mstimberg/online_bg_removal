@@ -34,7 +34,7 @@ TRACK_IN_PARALLEL = 8
 TRIES = 10  # Number of times to try tracking a frame before giving up
 
 CONSOLE_LOG_LEVEL = logging.WARNING
-FILE_LOG_LEVEL = logging.INFO
+FILE_LOG_LEVEL = logging.DEBUG
 
 # Make sure that log messages always have an index
 def default_index_filter(record: logging.LogRecord):
@@ -51,8 +51,15 @@ def log_rotator(source, dest):
     os.remove(source)
 
 
+# Module-level logger, same name as the one configured in Tracker.run() so that
+# debug messages from module-level helpers end up in the tracking log file.
+# regionprops.py uses the same logger name so its messages end up there too.
+logger = logging.getLogger("image_processing.tracker")
+
+
 @torch.no_grad
 def otsu_intraclass_variance(image, thresholds):
+    logger.debug("Start: Otsu intraclass variance")
     flat_image = image.reshape(-1)
     thresholds = torch.as_tensor(
         thresholds, device=flat_image.device, dtype=flat_image.dtype
@@ -87,6 +94,7 @@ def otsu_intraclass_variance(image, thresholds):
     below_weight = below_count.to(dtype=thresholds.dtype) / total_count
 
     intra_var = above_weight * above_var + below_weight * below_var
+    logger.debug("End: Otsu intraclass variance")
     return intra_var.squeeze(0) if intra_var.numel() == 1 else intra_var
 
 
@@ -105,6 +113,7 @@ def extract_patches_centroid_theta(image, boxes_float):
     major_axis_length  : (N,) major axis length of the thresholded intensity distribution
     minor_axis_length  : (N,) minor axis length of the thresholded intensity distribution
     """
+    logger.debug("Start: Extracting patches, centroids and orientations")
     device = image.device
     work_dtype = torch.float32 if image.dtype in (torch.float16, torch.bfloat16) else image.dtype
     images = image.to(work_dtype)
@@ -227,9 +236,11 @@ def extract_patches_centroid_theta(image, boxes_float):
             "minor_axis_length": minor_axis_length,
         })
 
+    logger.debug("End: Extracting patches, centroids and orientations")
     return outputs
 
 def compute_otsu_threshold(valid_pixels):
+    logger.debug("Start: Computing Otsu threshold")
     threshold_range = (
         torch.arange(
             (torch.min(valid_pixels * 255) + 1).to(int),
@@ -242,15 +253,18 @@ def compute_otsu_threshold(valid_pixels):
     else:
         threshold_scores = otsu_intraclass_variance(valid_pixels, threshold_range)
         threshold = threshold_range[torch.argmin(threshold_scores)]
+    logger.debug(f"End: Computing Otsu threshold ({threshold})")
     return threshold
 
 
 def load_z_model(path, device):
+    logger.debug(f"Start: Loading z-model from '{path}'")
     # Exported program: contains the architecture, no class definition needed
     extra_files = {"input_size": ""}
     program = torch.export.load(path, extra_files=extra_files)
     model = program.module().to(device)
     model.input_size = int(extra_files["input_size"])
+    logger.debug(f"End: Loading z-model from '{path}'")
     return model
 
 
@@ -293,7 +307,7 @@ class Tracker(Process):
 
     def run(self):
         write_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="TrackerWriteThread")
-        self.logger = logging.getLogger(__file__)
+        self.logger = logging.getLogger("image_processing.tracker")
         self.logger.setLevel(logging.DEBUG)
         _console_handler = logging.StreamHandler()
         _console_handler.setLevel(CONSOLE_LOG_LEVEL)
@@ -376,22 +390,24 @@ class Tracker(Process):
         )
 
     def track_frame_objects(self, task, track_folder, write_pool):
+        idx, fname = task['idx'], task['fname']
+        self.logger.debug(f"Start: Tracking frame {idx} from '{fname}'", extra={'index': idx})
         if self.cuda_stream is not None:
             with torch.cuda.stream(self.cuda_stream):  # do not block other CUDA operations
-                idx, fname = task['idx'], task['fname']
-                self.logger.debug(f"Reading frame from '{fname}'", extra={'index': idx})
+                self.logger.debug(f"Start: Reading frame from '{fname}'", extra={'index': idx})
                 without_bg = torch.as_tensor(
                     np.array(imageio.imread(fname)), device=self.device
                 )
+                self.logger.debug(f"End: Reading frame from '{fname}'", extra={'index': idx})
                 properties = self.track_objects(idx, without_bg)
         else:
-            idx, fname = task['idx'], task['fname']
-            self.logger.debug(f"Reading frame from '{fname}'", extra={'index': idx})
+            self.logger.debug(f"Start: Reading frame from '{fname}'", extra={'index': idx})
             without_bg = torch.as_tensor(
                 np.array(imageio.imread(fname)), device=self.device
             )
+            self.logger.debug(f"End: Reading frame from '{fname}'", extra={'index': idx})
             properties = self.track_objects(idx, without_bg)
-        self.logger.debug("Writing properties to file", extra={'index': idx})
+        self.logger.debug("Start: Writing properties to file", extra={'index': idx})
         dataframe_properties = {
             key: value.detach().cpu().numpy()
             if isinstance(value, torch.Tensor)
@@ -410,10 +426,12 @@ class Tracker(Process):
         if self.columns is None:  # Note down columns once
             self.columns = list(df.columns)
         write_pool.submit(self.write_properties, track_folder, idx, df)
-        self.logger.debug("Wrote tracking data to 'tracking.tsv'", extra={'index': idx})
+        self.logger.debug("End: Writing properties to file", extra={'index': idx})
+        self.logger.debug(f"End: Tracking frame {idx}", extra={'index': idx})
         return idx
 
     def write_properties(self, track_folder, idx, df):
+        self.logger.debug(f"Start: Writing properties for frame {idx} to file", extra={'index': idx})
         tracking_fname = f"frame_{idx:07d}.tsv"
         fname = os.path.join(track_folder, tracking_fname)
         df.to_csv(
@@ -425,8 +443,10 @@ class Tracker(Process):
             header=False,  # we don't write a header for easier merging later
             float_format="%.2f",
         )
+        self.logger.debug(f"End: Writing properties for frame {idx} to file", extra={'index': idx})
 
-    def apply_model(self, without_bg, model, input_size, properties, invert=True):        
+    def apply_model(self, without_bg, model, input_size, properties, idx=-1, invert=True):
+        self.logger.debug("Start: Applying model to objects", extra={'index': idx})
         half_size = input_size // 2
         slices = []
         for r, c in zip(properties['centroid-0'], properties['centroid-1']):
@@ -452,14 +472,17 @@ class Tracker(Process):
             slices.append(patch)
         slice_stack = torch.stack(slices, dim=0)[:, None].to(torch.float32)
         with torch.no_grad():
-            return model(slice_stack)
+            result = model(slice_stack)
+        self.logger.debug("End: Applying model to objects", extra={'index': idx})
+        return result
 
     def track_objects(self, idx, without_bg):
         # 'labels' is just passed through to avoid re-allocating memory
-        self.logger.debug("Tracking objects", extra={'index': idx})
-        labels = determine_labels(without_bg, self.min_area_pixels, self.max_area_pixels)
-        images, objects, indices_all = determine_images(labels)
-        self.logger.debug("Extracting properties", extra={'index': idx})
+        self.logger.debug(f"Start: Tracking objects in frame {idx}", extra={'index': idx})
+        labels = determine_labels(
+            without_bg, self.min_area_pixels, self.max_area_pixels, frame_idx=idx
+        )
+        images, objects, indices_all = determine_images(labels, frame_idx=idx)
         properties = extract_properties(idx, images, objects, indices_all, self.regionprops)
         for nn_feature, nn_data in self.nn_features.items():
             model = nn_data["model"]
@@ -469,14 +492,17 @@ class Tracker(Process):
                     0, dtype=torch.float32, device=without_bg.device
                 )
                 continue
-            model_prediction = self.apply_model(without_bg, model, input_size, properties)
+            model_prediction = self.apply_model(
+                without_bg, model, input_size, properties, idx=idx
+            )
             properties[nn_data["column"]] = torch.as_tensor(
                 model_prediction, device=without_bg.device
             ).reshape(-1)
-        self.logger.debug("Finished tracking/determining properties", extra={'index': idx})
+        self.logger.debug(f"End: Tracking objects in frame {idx}", extra={'index': idx})
         return properties
 
     def link_tracks(self, epoch, track_folder):
+        self.logger.debug(f"Start: Linking tracks for epoch {epoch}", extra={'index': -1})
         # Merge all files into one
         if epoch != -1:
             tracking_fname = os.path.join(track_folder, f"tracking_{epoch:07d}_unlinked_{self.frame_rate:.1f}_fps_{self.pixel_size:.2f}_um.tsv")
@@ -497,9 +523,10 @@ class Tracker(Process):
                 self.logger.exception(f"Error while merging tracking files for epoch {epoch}, keeping individual files")
                 return
         
-            self.logger.debug("Deleting individual files")
+            self.logger.debug("Start: Deleting individual files")
             for track_file in track_files:
                 os.remove(track_file)
+            self.logger.debug("End: Deleting individual files")
         else:
             self.logger.info(f"Linking tracks for epoch {epoch}, using existing file {tracking_fname}")
 
@@ -510,13 +537,13 @@ class Tracker(Process):
                 linked = self.link_wrapper(cells_df)                
                 if 'movement' in self.features:
                     segments = segments_from_table(linked)
-                    self.logger.debug(f"Calculating features over {len(segments)} segments")
+                    self.logger.debug(f"Start: Calculating features over {len(segments)} segments")
                     with concurrent.futures.ProcessPoolExecutor() as executor:
                         segments = executor.map(calculate_features, segments)
                         segments = executor.map(mark_avoiding_reactions_from_motion, segments)
                     linked = pd.concat(segments)
                     linked.sort_values(by='frame')
-                    self.logger.debug("Finished calculating features")
+                    self.logger.debug("End: Calculating features")
                     if epoch != -1:
                         linked_fname = os.path.join(track_folder, f"tracking_{epoch:07d}_linked_with_features_{self.frame_rate:.1f}_fps_1_um.tsv")
                     else:
@@ -533,8 +560,10 @@ class Tracker(Process):
                 self.logger.info(f"linking tracks for epoch {epoch} done, linked tracks saved to {linked_fname}")
             except Exception:
                 self.logger.exception(f"Linking tracks for epoch {epoch} failed")
+        self.logger.debug(f"End: Linking tracks for epoch {epoch}", extra={'index': -1})
 
     def link_wrapper(self, df):
+        self.logger.debug("Start: Linking tracks with wrapper", extra={'index': -1})
         package = self.track_settings["package"]
         settings = dict(self.track_settings[package])
         # Preparations common to all packages
@@ -583,4 +612,5 @@ class Tracker(Process):
             result = pd.DataFrame(output)
         else:
             raise ValueError(f"Unknown tracking package '{package}'")
+        self.logger.debug("End: Linking tracks with wrapper", extra={'index': -1})
         return result

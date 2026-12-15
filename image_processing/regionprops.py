@@ -1,14 +1,36 @@
 """Segmentation and region properties of images using scikit-image and PyTorch."""
 
+import logging
+
 import numpy as np
 import torch
 from skimage.measure import label
 
+# Use the same logger as the tracker so that debug messages from regionprops
+# functions end up in the tracking log file
+logger = logging.getLogger("image_processing.tracker")
 
-def find_objects(labels: torch.Tensor) -> list[tuple[slice, slice]]:
-    """Return each object's bounding-box slices in a labeled image."""
+
+# Make sure that log messages always have an index
+def default_index_filter(record: logging.LogRecord):
+    record.index = record.index if hasattr(record, "index") else -1
+    return record
+
+
+logger.addFilter(default_index_filter)
+
+
+def find_objects(
+    labels: torch.Tensor, frame_idx: int = -1
+) -> list[tuple[slice, slice]]:
+    """Return each object's bounding-box slices in a labeled image.
+
+    frame_idx is only used for logging.
+    """
+    logger.debug("Start: Finding objects in labeled image", extra={'index': frame_idx})
     coordinates = torch.nonzero(labels, as_tuple=False)
     if coordinates.numel() == 0:
+        logger.debug("End: Finding objects in labeled image", extra={'index': frame_idx})
         return []
 
     _, component_indices = torch.unique(
@@ -34,16 +56,25 @@ def find_objects(labels: torch.Tensor) -> list[tuple[slice, slice]]:
     col_min.scatter_reduce_(0, component_indices, coordinates[:, 1], reduce="amin")
     col_max.scatter_reduce_(0, component_indices, coordinates[:, 1], reduce="amax")
     bounds = torch.stack((row_min, row_max, col_min, col_max), dim=1).cpu().tolist()
-    return [
+    objects = [
         (slice(r_min, r_max + 1), slice(c_min, c_max + 1))
         for r_min, r_max, c_min, c_max in bounds
     ]
+    logger.debug("End: Finding objects in labeled image", extra={'index': frame_idx})
+    return objects
 
 
 def determine_labels(
-    buffer: torch.Tensor, min_area_pixels: float, max_area_pixels: float
+    buffer: torch.Tensor,
+    min_area_pixels: float,
+    max_area_pixels: float,
+    frame_idx: int = -1,
 ) -> torch.Tensor:
-    """Label 4-connected components on the CPU and return labels on the input device."""
+    """Label 4-connected components on the CPU and return labels on the input device.
+
+    frame_idx is only used for logging.
+    """
+    logger.debug("Start: Determining labels", extra={'index': frame_idx})
     binary_image = (buffer.max() - buffer) > 0
     labels = torch.as_tensor(
         label(binary_image.cpu().numpy(), connectivity=1),
@@ -55,15 +86,23 @@ def determine_labels(
         component_sizes > max_area_pixels
     )    
     labels[wrong_size[labels]] = 0
+    logger.debug("End: Determining labels", extra={'index': frame_idx})
     return labels
 
 
 def determine_images(
     labels: torch.Tensor,
+    frame_idx: int = -1,
 ) -> tuple[list[torch.Tensor], list[tuple[slice, slice]], list[tuple[torch.Tensor, ...]]]:
-    objects = find_objects(labels)
+    """Return per-object images, bounding-box slices and nonzero indices.
+
+    frame_idx is only used for logging.
+    """
+    logger.debug("Start: Determining images for labeled image", extra={'index': frame_idx})
+    objects = find_objects(labels, frame_idx)
     images = [labels[sl] != 0 for sl in objects]
     indices_all = [torch.nonzero(image, as_tuple=True) for image in images]
+    logger.debug("End: Determining images for labeled image", extra={'index': frame_idx})
     return images, objects, indices_all
 
 
@@ -71,8 +110,12 @@ def calculate_axis_properties(
     covariance_xx: torch.Tensor,
     covariance_yy: torch.Tensor,
     covariance_xy: torch.Tensor,
+    frame_idx: int = -1,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return axis lengths and CCW major-axis angle from Cartesian x/y covariance."""
+    """Return axis lengths and CCW major-axis angle from Cartesian x/y covariance.
+
+    frame_idx is only used for logging.
+    """
     half_trace = (covariance_xx + covariance_yy) * 0.5
     radius = torch.sqrt(
         ((covariance_xx - covariance_yy) * 0.5).square() + covariance_xy.square()
@@ -95,10 +138,19 @@ def determine_properties(
     regionprops: tuple[str, ...] = ("bbox", "ellipse"),
 ) -> dict[str, torch.Tensor]:
     """Calculate region properties for objects in a labeled image."""
-    images, objects, indices_all = determine_images(labels)
-    return extract_properties(
+    logger.debug(
+        f"Start: Determining properties for frame {start_frame_idx}",
+        extra={'index': start_frame_idx},
+    )
+    images, objects, indices_all = determine_images(labels, start_frame_idx)
+    properties = extract_properties(
         start_frame_idx, images, objects, indices_all, regionprops
     )
+    logger.debug(
+        f"End: Determining properties for frame {start_frame_idx}",
+        extra={'index': start_frame_idx},
+    )
+    return properties
 
 
 def extract_properties(
@@ -109,6 +161,10 @@ def extract_properties(
     regionprops: tuple[str, ...] = ("bbox", "ellipse", "orientation"),
     nnet_features=None,
 ) -> dict[str, torch.Tensor]:
+    logger.debug(
+        f"Start: Extracting properties for frame {start_frame_idx}",
+        extra={'index': start_frame_idx},
+    )
     if nnet_features is None:
         nnet_features = {}
     if "orientation" in regionprops and "ellipse" not in regionprops:
@@ -120,6 +176,10 @@ def extract_properties(
     float_dtype = torch.float32
     int_dtype = torch.int64
     if not images:
+        logger.debug(
+            f"End: Extracting properties for frame {start_frame_idx}",
+            extra={'index': start_frame_idx},
+        )
         results = {
             "frame": torch.empty(0, dtype=int_dtype, device=device),
             "centroid-0": torch.empty(0, dtype=float_dtype, device=device),
@@ -161,7 +221,7 @@ def extract_properties(
             mu11 = (centered[:, 0] * centered[:, 1]).sum() / mass
             # Rows increase downwards, so negate row/column covariance for Cartesian y.
             major_length, minor_length, orientation = calculate_axis_properties(
-                mu02, mu20, -mu11
+                mu02, mu20, -mu11, frame_idx=start_frame_idx
             )
             major_axis_length.append(major_length)
             minor_axis_length.append(minor_length)
@@ -203,4 +263,8 @@ def extract_properties(
         properties["major_axis_length"] = torch.stack(major_axis_length)
         if "orientation" in regionprops:
             properties["orientation"] = torch.stack(orientations)
+    logger.debug(
+        f"End: Extracting properties for frame {start_frame_idx}",
+        extra={'index': start_frame_idx},
+    )
     return properties

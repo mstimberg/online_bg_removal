@@ -2977,8 +2977,10 @@ class FileCompressorGui(QtWidgets.QMainWindow):
             min_area_ellipse.setPen(pg.mkPen(pen_color, width=2))
             self.subtracted_preview.getView().addItem(min_area_ellipse)
             self._track_min_max_area = [min_area_ellipse, max_area_ellipse]
-            labels = determine_labels(image, min_area_pixels, max_area_pixels)
-            images, objects, indices_all = determine_images(labels)
+            labels = determine_labels(
+                image, min_area_pixels, max_area_pixels, frame_idx=0
+            )
+            images, objects, indices_all = determine_images(labels, frame_idx=0)
             if self.feature_checkboxes["ellipse"].isChecked():
                 props = ("ellipse", "orientation")
             else:
