@@ -377,11 +377,12 @@ class FileWatcher(FileSystemEventHandler, QtCore.QObject):
         self.dialog = dialog
 
     def initial_run(self):
-        logger.info("Going through existing files")
+        logger.debug("Start: Going through existing files")
         filenames = get_image_fnames(self.dirname)
 
         for filename in filenames:
             self.handle_file(filename)
+        logger.debug("End: Going through existing files")
 
     def handle_file(self, filename):
         if filename in self.signaled_files:
@@ -521,7 +522,7 @@ class FileReader(QtCore.QRunnable):
             )
             QtCore.QThread.currentThread().msleep(1000)
 
-        logger.debug(f"Reading file '{self.filename}'", extra={"index": self.idx})
+        logger.debug(f"Start: Reading file '{self.filename}'", extra={"index": self.idx})
         fail_counter = 0
         while True:
             try:
@@ -534,7 +535,7 @@ class FileReader(QtCore.QRunnable):
                 if frame.size == 0:
                     raise ValueError("Empty frame")
                 logger.debug(
-                    f"FileReader: read image '{self.filename}'",
+                    f"End: Reading file '{self.filename}'",
                     extra={"index": self.idx},
                 )
                 self.frame_shape = frame.shape
@@ -718,10 +719,14 @@ class BackgroundRemover(QtCore.QThread):
                     )
                 ):
                     logger.debug(
-                        f"Calculating background for {self.bg_calc.background_frames} frames up to {idx}",
+                        f"Start: Calculating background for {self.bg_calc.background_frames} frames up to {idx}",
                         extra={"index": idx},
                     )
                     self.bg_calc.calc_background()
+                    logger.debug(
+                        f"End: Calculating background for {self.bg_calc.background_frames} frames up to {idx}",
+                        extra={"index": idx},
+                    )
                     if epoch == -1:  # no schedule
                         bg_fname = f"backgrounds/background_uint8_{idx-self.bg_calc.background_frames+1:07}-{idx:07}.png"
                     else:
@@ -749,7 +754,6 @@ class BackgroundRemover(QtCore.QThread):
                     self.remove_background(
                         self.bg_calc.chunk_size, frame, epoch, relative_idx
                     )
-                    logger.debug("Removed background", extra={"index": idx})
                 except Exception:
                     logger.exception(
                         "Error while removing background", extra={"index": idx}
@@ -761,10 +765,11 @@ class BackgroundRemover(QtCore.QThread):
 
     def remove_background(self, n_frames, last_frame, epoch, relative_idx_start):
         logger.debug(
-            f"Removing background for {n_frames} frames, up to {self._last_idx}",
+            f"Start: Removing background for {n_frames} frames, up to {self._last_idx}",
             extra={"index": self._last_idx},
         )
         if n_frames == 0:
+            logger.debug("End: Removing background", extra={"index": self._last_idx})
             return
         # Remove background for all frames in buffer at once
         removed = self.bg_calc.remove_backgrounds(self.threshold, n_frames=n_frames)
@@ -812,6 +817,7 @@ class BackgroundRemover(QtCore.QThread):
             self.preview_image.emit(
                 filename, last_frame.detach().cpu().numpy(), processed_frame
             )
+        logger.debug("End: Removing background", extra={"index": self._last_idx})
 
     def finish_frames(self, epoch, relative_idx_start, final, discard):
         if not discard:
@@ -882,13 +888,13 @@ class FileWriterThread(QtCore.QThread):
 
     def delete_file(self, fname, idx):
         logger.debug(
-            f"Received request to delete file {idx} ('{fname}')", extra={"index": idx}
+            f"Start: Deleting file {idx} ('{fname}')", extra={"index": idx}
         )
         # delete original file
         try:
             os.remove(fname)
             logger.debug(
-                f"Deleted file '{os.path.basename(fname)}", extra={"index": idx}
+                f"End: Deleting file {idx} ('{fname}')", extra={"index": idx}
             )
             self.task_queue.task_done(idx, measure=False)
         except Exception as ex:
@@ -902,7 +908,7 @@ class FileWriterThread(QtCore.QThread):
     @QtCore.Slot(int, str, np.ndarray)
     def receive_frame(self, idx, fname, array):
         logger.debug(
-            f"Received frame {idx} for writing to '{fname}'", extra={"index": idx}
+            f"Start: Writing frame {idx} to '{fname}'", extra={"index": idx}
         )
         full_path = os.path.join(self.target_folder, fname)
         dir_name = os.path.dirname(
@@ -916,7 +922,7 @@ class FileWriterThread(QtCore.QThread):
             compression=self.compression_algorithm,
             pixelsize=self.pixel_size,
         )
-        logger.debug(f"Wrote '{fname}' (with imageio)", extra={"index": idx})
+        logger.debug(f"End: Writing frame {idx} to '{fname}'", extra={"index": idx})
         self.task_queue.task_done(index=idx)
         if self.track_queue is not None and idx >= 0:
             logger.debug(
@@ -1270,6 +1276,9 @@ class VideoThread(QtCore.QThread):
                 "Generating video part using ffmpeg: "
                 + (" ".join(ffmpeg_call)).replace("%", "%%")
             )
+            logger.debug(
+                f"Start: Generating video part for frames {start_idx} to {start_idx + n_frames - 1}"
+            )
             # Wait if there are two many processes running in parallel
             while len(self.processes_and_dirs) >= MAX_FFMPEG_PROCESSES:
                 logger.debug(
@@ -1280,6 +1289,9 @@ class VideoThread(QtCore.QThread):
             process = subprocess.Popen(ffmpeg_call)
             self.processes_and_dirs.append(
                 (process, temp_movie_dir, frames, fnames, last_idx)
+            )
+            logger.debug(
+                f"End: Generating video part for frames {start_idx} to {start_idx + n_frames - 1}"
             )
 
         logger.info("VideoThread finished")
@@ -1292,7 +1304,7 @@ class VideoThread(QtCore.QThread):
 
         # All movies have been written, join them
         # Try to find a useful file name
-        logger.info(f"Joining movies for epoch {epoch}")
+        logger.debug(f"Start: Joining movies for epoch {epoch}")
         file_name = filename_prefix([os.path.basename(self.fname_prefix)], prefix=False)
         if not file_name:
             file_name = "video"
@@ -1327,6 +1339,7 @@ class VideoThread(QtCore.QThread):
         logger.info("joining movies via ffmpeg:" + (" ".join(ffmpeg_call)))
         try:
             subprocess.run(ffmpeg_call, check=True)
+            logger.debug(f"End: Joining movies for epoch {epoch}")
             # Only delete the parts if the join was successful
             for movie_fname in movie_list:
                 os.remove(movie_fname)
@@ -1479,7 +1492,7 @@ class ProgressDialog(QtWidgets.QDialog):
         self.log_file.setLevel(FILE_LOG_LEVEL)
         self.log_file.setFormatter(
             logging.Formatter(
-                '%(created)s\t%(threadName)s\t%(levelname)s\t%(funcName)s:%(lineno)s\t%(index)d\t"%(message)s"'
+                '%(asctime)s\t%(threadName)s\t%(levelname)s\t%(funcName)s:%(lineno)s\t%(index)d\t"%(message)s"'
             )
         )
         logger.addHandler(self.log_file)
@@ -2139,7 +2152,7 @@ class ProgressDialog(QtWidgets.QDialog):
                 wildcard_code, zipfile_code = CODES[FRAMES_PER_ZIP]
                 n_chunks = int(np.ceil(n_frames / FRAMES_PER_ZIP / epochs))
 
-            logger.info(f"Archiving {n_frames} frames into {n_chunks} zip archives")
+            logger.debug(f"Start: Archiving {n_frames} frames into {n_chunks} zip archives")
 
             progress = QtWidgets.QProgressDialog(
                 "Archiving files into zip archives..",
@@ -2208,6 +2221,7 @@ class ProgressDialog(QtWidgets.QDialog):
                         break
 
                 progress.setValue(n_chunks)
+            logger.debug(f"End: Archiving {n_frames} frames into {n_chunks} zip archives")
 
         self.timer.stop()  # Stop updating the progress
         self.quit_button.setEnabled(True)

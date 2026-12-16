@@ -404,11 +404,12 @@ class FileWatcher(FileSystemEventHandler, QtCore.QObject):
         self.dialog = dialog
 
     def initial_run(self):
-        logger.info("Going through existing files")
+        logger.debug("Start: Going through existing files")
         filenames = get_image_fnames(self.dirname)
 
         for filename in filenames:
             self.handle_file(filename)
+        logger.debug("End: Going through existing files")
 
     def handle_file(self, filename):
         if filename in self.signaled_files:
@@ -548,7 +549,7 @@ class FileReader(QtCore.QRunnable):
             )
             QtCore.QThread.currentThread().msleep(1000)
 
-        logger.debug(f"Reading file '{self.filename}'", extra={"index": self.idx})
+        logger.debug(f"Start: Reading file '{self.filename}'", extra={"index": self.idx})
         fail_counter = 0
         while True:
             try:
@@ -561,7 +562,7 @@ class FileReader(QtCore.QRunnable):
                 if frame.size == 0:
                     raise ValueError("Empty frame")
                 logger.debug(
-                    f"FileReader: read image '{self.filename}'",
+                    f"End: Reading file '{self.filename}'",
                     extra={"index": self.idx},
                 )
                 self.frame_shape = frame.shape
@@ -645,12 +646,14 @@ def export_tensorrt_engine_with_progress(parent, model, roi_size, half, batch_si
 
     def _do_export():
         try:
+            logger.debug("Start: Exporting TensorRT engine")
             result["exported_file"] = model.export(
                 format="engine",
                 imgsz=roi_size,
                 nms=True,
                 batch=batch_size,
             )
+            logger.debug("End: Exporting TensorRT engine")
         except Exception as ex:
             error["exception"] = ex
 
@@ -735,6 +738,7 @@ class YoloBackgroundRemover(QtCore.QThread):
         self.track_file_writer.start()
 
     def find_cells(self, frames, conf=0.2, iou=0.7, half=False):
+        logger.debug("Start: Finding cells", extra={"index": self._last_idx})
         with torch.no_grad():
             if self.link_tracks and self.track_settings["package"] == "yolo":
                 tracker_config = os.path.join(
@@ -788,6 +792,7 @@ class YoloBackgroundRemover(QtCore.QThread):
             augmented_results.append(result_set)
 
         empty_cache(DEVICE)
+        logger.debug("End: Finding cells", extra={"index": self._last_idx})
         return augmented_results
 
     def handle_frame(self, masked_image, frame, epoch, relative_idx, idx):        
@@ -821,7 +826,7 @@ class YoloBackgroundRemover(QtCore.QThread):
 
         try:
             logger.debug(
-                    f"Finding cells in frames {idx-buffer_size}–{idx}",
+                    f"Start: Finding cells in frames {idx-buffer_size}–{idx}",
                     extra={"index": idx},
                 )
             results = self.find_cells(
@@ -892,6 +897,10 @@ class YoloBackgroundRemover(QtCore.QThread):
                 if self.video_full_images:
                     video_task["frames"] = [frame.copy() for frame in self.buffer]
                 self.video_tasks.put(video_task)
+            logger.debug(
+                f"End: Finding cells in frames {idx-buffer_size}–{idx}",
+                extra={"index": idx},
+            )
 
         except Exception:
             logger.exception(
@@ -1023,13 +1032,13 @@ class FileWriterThread(QtCore.QThread):
 
     def delete_file(self, fname, idx):
         logger.debug(
-            f"Received request to delete file {idx} ('{fname}')", extra={"index": idx}
+            f"Start: Deleting file {idx} ('{fname}')", extra={"index": idx}
         )
         # delete original file
         try:
             os.remove(fname)
             logger.debug(
-                f"Deleted file '{os.path.basename(fname)}", extra={"index": idx}
+                f"End: Deleting file {idx} ('{fname}')", extra={"index": idx}
             )
             self.task_queue.task_done(idx, measure=False)
         except Exception as ex:
@@ -1043,7 +1052,7 @@ class FileWriterThread(QtCore.QThread):
     @QtCore.Slot(int, str, np.ndarray)
     def receive_frame(self, idx, fname, array):
         logger.debug(
-            f"Received frame {idx} for writing to '{fname}'", extra={"index": idx}
+            f"Start: Writing frame {idx} ('{fname}')", extra={"index": idx}
         )
         full_path = os.path.join(self.target_folder, fname)
         dir_name = os.path.dirname(
@@ -1056,7 +1065,7 @@ class FileWriterThread(QtCore.QThread):
             array,
             compression=self.compression_algorithm,
         )
-        logger.debug(f"Wrote '{fname}' (with imageio)", extra={"index": idx})
+        logger.debug(f"End: Writing frame {idx} ('{fname}')", extra={"index": idx})
         self.task_queue.task_done(index=idx)
 
     def stop(self):
@@ -1343,6 +1352,9 @@ class VideoThread(QtCore.QThread):
                 "Generating video part using ffmpeg: "
                 + (" ".join(ffmpeg_call)).replace("%", "%%")
             )
+            logger.debug(
+                f"Start: Generating video part for frames {start_idx} to {start_idx + n_frames - 1}"
+            )
             # Wait if there are two many processes running in parallel
             while len(self.processes_and_dirs) >= MAX_FFMPEG_PROCESSES:
                 logger.debug(
@@ -1353,6 +1365,9 @@ class VideoThread(QtCore.QThread):
             process = subprocess.Popen(ffmpeg_call)
             self.processes_and_dirs.append(
                 (process, temp_movie_dir, frames, fnames, last_idx)
+            )
+            logger.debug(
+                f"End: Generating video part for frames {start_idx} to {start_idx + n_frames - 1}"
             )
 
         logger.info("VideoThread finished")
@@ -1365,7 +1380,7 @@ class VideoThread(QtCore.QThread):
 
         # All movies have been written, join them
         # Try to find a useful file name
-        logger.info(f"Joining movies for epoch {epoch}")
+        logger.debug(f"Start: Joining movies for epoch {epoch}")
         file_name = filename_prefix([os.path.basename(self.fname_prefix)], prefix=False)
         if not file_name:
             file_name = "video"
@@ -1400,6 +1415,7 @@ class VideoThread(QtCore.QThread):
         logger.info("joining movies via ffmpeg:" + (" ".join(ffmpeg_call)))
         try:
             subprocess.run(ffmpeg_call, check=True)
+            logger.debug(f"End: Joining movies for epoch {epoch}")
             # Only delete the parts if the join was successful
             for movie_fname in movie_list:
                 os.remove(movie_fname)
@@ -1493,6 +1509,10 @@ class TrackFileThread(QtCore.QThread):
 
             self.track_file_list.append(fname)
 
+            logger.debug(
+                f"Start: Writing track file for frames {start_idx} to {last_idx}",
+                extra={"index": last_idx},
+            )
             # We write the file manually, no need to go through pandas
             # Note that for consistency with previous code, bbox-0, etc. are bounding
             # boxes in y,x instead of x,y coordinates (i.e. if they were integers they
@@ -1528,12 +1548,16 @@ class TrackFileThread(QtCore.QThread):
                             f.write(
                                 f"{frame + start_idx}\t{x}\t{y}\t{b0}\t{b1}\t{b2}\t{b3}\t{angle:.2f}\t{major:.2f}\t{minor:.2f}\t{c:.2f}\n"
                             )
+            logger.debug(
+                f"End: Writing track file for frames {start_idx} to {last_idx}",
+                extra={"index": last_idx},
+            )
             self.track_queue.task_done(last_idx)
 
         logger.info("TrackFileThread finished")
 
     def join_tracks(self, epoch):
-        logger.debug("Joining track files")
+        logger.debug(f"Start: Joining track files for epoch {epoch}")
         if epoch == -1:
             fname = os.path.join(self.tracking_dir, f"tracking_unlinked_{self.fps:.01f}_fps_{self.pixel_size:.02f}_um.tsv")
         else:
@@ -1555,23 +1579,24 @@ class TrackFileThread(QtCore.QThread):
 
         if self.link:
             self.link_tracks(epoch, fname)
+        logger.debug(f"End: Joining track files for epoch {epoch}")
 
 
     def link_tracks(self, epoch, tracking_fname):
         track_folder = os.path.dirname(tracking_fname)
         cells_df = pd.read_csv(tracking_fname, sep="\t")
+        logger.debug(f"Start: Linking tracks for epoch {epoch}")
         try:
-            logger.info(f"Linking tracks for epoch {epoch}")
             linked = self.link_wrapper(cells_df)                
             if self.track_settings["movement_features"]:
                 segments = segments_from_table(linked)
-                logger.debug(f"Calculating features over {len(segments)} segments")
+                logger.debug(f"Start: Calculating features over {len(segments)} segments")
                 with concurrent.futures.ProcessPoolExecutor() as executor:
                     segments = executor.map(calculate_features, segments)
                     segments = executor.map(mark_avoiding_reactions_from_motion, segments)
                 linked = pd.concat(segments)
                 linked.sort_values(by='frame')
-                logger.debug("Finished calculating features")
+                logger.debug("End: Calculating features")
                 if epoch != -1:
                     linked_fname = os.path.join(track_folder, f"tracking_{epoch:07d}_linked_with_features_{self.fps:.1f}_fps_1_um.tsv")
                 else:
@@ -1585,6 +1610,7 @@ class TrackFileThread(QtCore.QThread):
             if self.track_settings["zip_tracking_file"]:
                 linked_fname += ".gz"
             linked.to_csv(linked_fname, sep="\t", index=False, float_format="%.2f")
+            logger.debug(f"End: Linking tracks for epoch {epoch}")
             logger.info(f"linking tracks for epoch {epoch} done, linked tracks saved to {linked_fname}")
         except Exception:
             logger.exception(f"Linking tracks for epoch {epoch} failed")
@@ -2347,6 +2373,7 @@ class ProgressDialog(QtWidgets.QDialog):
                 n_chunks = int(np.ceil(n_frames / FRAMES_PER_ZIP / epochs))
 
             logger.info(f"Archiving {n_frames} frames into {n_chunks} zip archives")
+            logger.debug(f"Start: Archiving {n_frames} frames into {n_chunks} zip archives")
 
             progress = QtWidgets.QProgressDialog(
                 "Archiving files into zip archives..",
@@ -2415,6 +2442,7 @@ class ProgressDialog(QtWidgets.QDialog):
                         break
 
                 progress.setValue(n_chunks)
+            logger.debug(f"End: Archiving {n_frames} frames into {n_chunks} zip archives")
 
         self.timer.stop()  # Stop updating the progress
         self.quit_button.setEnabled(True)
