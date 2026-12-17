@@ -704,7 +704,7 @@ class BackgroundRemover(QtCore.QThread):
             relative_idx = task["relative_idx"]
 
             # The ROI has been "frozen", we only care about this part of the frame from now on
-            frame = torch.as_tensor(frame, dtype=torch.uint8, device=TORCH_DEVICE)
+            frame = torch.as_tensor(frame, dtype=torch.uint8, device=DEVICE)
             frame = frame[self.roi_slice]
             if self.dark_field:
                 frame = 255 - frame
@@ -1050,16 +1050,16 @@ class BackgroundCalculator:
         self.background_frames = background_frames
         self.dtype = dtype
         self.buffer = torch.zeros(
-            (chunk_size, height, width), dtype=dtype, device=TORCH_DEVICE
+            (chunk_size, height, width), dtype=dtype, device=DEVICE
         )
         self.diff_images = torch.zeros(
-            (chunk_size, height, width), dtype=torch.uint8, device=TORCH_DEVICE
+            (chunk_size, height, width), dtype=torch.uint8, device=DEVICE
         )
         self.background_sum = torch.zeros(
-            (height, width), dtype=torch.int32, device=TORCH_DEVICE
+            (height, width), dtype=torch.int32, device=DEVICE
         )
         self.background = torch.as_tensor(
-            initial_background, dtype=dtype, device=TORCH_DEVICE
+            initial_background, dtype=dtype, device=DEVICE
         )
 
         self.frame_index = 0
@@ -1068,7 +1068,7 @@ class BackgroundCalculator:
 
     def add_frame(self, frame):
         frame_tensor = torch.as_tensor(
-            frame, dtype=self.dtype, device=TORCH_DEVICE
+            frame, dtype=self.dtype, device=DEVICE
         )
         self.background_sum += frame_tensor
 
@@ -1869,6 +1869,7 @@ class ProgressDialog(QtWidgets.QDialog):
                 "pi_over_4": "bottom-left to top-right",
                 "unit": "radians",
             },
+            "device": DEVICE_INFO,
             "start": datetime.now(),
             "original_size": list(self.bg_params["original_size"]),
             "dark_field": self.bg_params["dark_field"],
@@ -2955,7 +2956,7 @@ class FileCompressorGui(QtWidgets.QMainWindow):
         ):
             image = torch.as_tensor(
                 np.array(self.subtracted_preview.getImageItem().image).T,
-                device=TORCH_DEVICE,
+                device=DEVICE,
             )
             min_area_pixels = self.min_track_area.value() / (self.pixel_size.value() ** 2)
             max_area_pixels = self.max_track_area.value() / (self.pixel_size.value() ** 2)

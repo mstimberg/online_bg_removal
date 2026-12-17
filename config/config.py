@@ -4,7 +4,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-from image_processing.device import get_torch_device
+from image_processing.device import get_device_info, get_torch_device
 
 DEFAULT_MIN_AREA = 400
 DEFAULT_MAX_AREA = 12500
@@ -32,8 +32,8 @@ MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in paralle
 FRAMES_PER_ZIP = 1_000_000  # a single zip file...
 
 # CUDA if available, then MPS on Apple silicon, otherwise CPU
-TORCH_DEVICE = get_torch_device()
-DEVICE = TORCH_DEVICE
+DEVICE = get_torch_device()
+DEVICE_INFO = get_device_info()
 
 TRACE = False
 
@@ -149,8 +149,8 @@ __all__ = [
     "FILE_LOG_LEVEL",
     "MAX_FFMPEG_PROCESSES",
     "FRAMES_PER_ZIP",
-    "TORCH_DEVICE",
     "DEVICE",
+    "DEVICE_INFO",
     "TRACE",
     "DEFAULT_BUFFERSIZE",
     "Setting",

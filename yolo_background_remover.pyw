@@ -2102,6 +2102,7 @@ class ProgressDialog(QtWidgets.QDialog):
                 "pi_over_4": "bottom-left to top-right",
                 "unit": "radians",
             },
+            "device": DEVICE_INFO,
             "start": datetime.now(),
             "original_size": list(self.bg_params["original_size"]),
             "dark_field": self.bg_params["dark_field"],
