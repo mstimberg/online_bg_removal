@@ -1,9 +1,12 @@
 """PyTorch device selection: CUDA, then Apple MPS, then CPU."""
+import os
 
 import torch
 
 
 def get_torch_device() -> torch.device:
+    if os.environ.get("BG_REMOVER_FORCE_CPU", ""):
+        return torch.device("cpu")
     if torch.cuda.is_available():
         return torch.device("cuda")
     if torch.backends.mps.is_available():

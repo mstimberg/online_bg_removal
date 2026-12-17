@@ -14,6 +14,7 @@ Connected-component labeling runs on the CPU using 4-connectivity, even when GPU
     - [Getting the code](#getting-the-code)
     - [Installing the dependencies](#installing-the-dependencies)
       - [pixi](#pixi)
+    - [Environment variables](#environment-variables)
   - [License](#license)
   - [Authors](#authors)
 
@@ -49,6 +50,12 @@ $ pixi run gui
 The same environment uses CUDA GPU acceleration on Linux/Windows (CUDA 12) and Metal (MPS) on Apple silicon Macs. To use the YOLO-based tool, use `pixi run yolo-gui`.
 
 The first run will set up a conda environment and install the dependencies, later runs will re-use the existing environment.
+
+### Environment variables
+The following environment variables can be used to change the default configuration:
+
+- `BG_REMOVER_FORCE_CPU` – Setting this variable (to any non-empty value) will force the use of the CPU, even if CUDA or MPS devices are present
+- `BG_REMOVER_FILE_LOG_LEVEL` – Setting this to a Python log-level such as `DEBUG` will write messages that are at least at this level to the file log. The default log level is `INFO`.
 
 ## License
 This work is licensed under the European Union Public Licence  v1.2, see the [LICENSE](./LICENSE) file.

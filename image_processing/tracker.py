@@ -34,7 +34,10 @@ TRACK_IN_PARALLEL = 8
 TRIES = 10  # Number of times to try tracking a frame before giving up
 
 CONSOLE_LOG_LEVEL = logging.WARNING
-FILE_LOG_LEVEL = logging.INFO
+
+FILE_LOG_LEVEL = logging.getLevelNamesMapping()[
+    os.environ.get("BG_REMOVER_FILE_LOG_LEVEL", "INFO")
+]
 
 # Make sure that log messages always have an index
 def default_index_filter(record: logging.LogRecord):

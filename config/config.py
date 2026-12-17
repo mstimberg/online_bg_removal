@@ -1,6 +1,7 @@
 """Central configuration settings for the online background removal scripts."""
 
 import logging
+import os
 from dataclasses import dataclass
 
 from image_processing.device import get_torch_device
@@ -22,7 +23,9 @@ FFMPEG_PRESET = "fast"
 FFMPEG_PIX_FMT = "yuv420p"
 
 CONSOLE_LOG_LEVEL = logging.WARNING
-FILE_LOG_LEVEL = logging.INFO
+FILE_LOG_LEVEL = logging.getLevelNamesMapping()[
+    os.environ.get("BG_REMOVER_FILE_LOG_LEVEL", "INFO")
+]
 
 MAX_FFMPEG_PROCESSES = 4  # Maximum number of ffmpeg processes to run in parallel
 
